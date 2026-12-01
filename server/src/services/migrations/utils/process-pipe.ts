@@ -8,6 +8,8 @@ export interface PipeSide {
   env?: NodeJS.ProcessEnv;
   /** Restore side only: written to stdin before the dump output (e.g. psql's \restrict line). */
   stdinPrefix?: string;
+  /** Restore side only: written to stdin after the dump output (e.g. ROLLBACK for a dry run). */
+  stdinSuffix?: string;
 }
 
 /**
@@ -34,7 +36,13 @@ export function runPipe(dump: PipeSide, restore: PipeSide, label: string): Promi
     // If the restore side dies early the dump gets EPIPE; report it through the exit codes
     r.stdin.on('error', () => undefined);
     if (restore.stdinPrefix) r.stdin.write(restore.stdinPrefix);
-    d.stdout.pipe(r.stdin);
+    if (restore.stdinSuffix) {
+      const suffix = restore.stdinSuffix;
+      d.stdout.pipe(r.stdin, { end: false });
+      d.stdout.on('end', () => r.stdin.end(suffix));
+    } else {
+      d.stdout.pipe(r.stdin);
+    }
 
     const finish = () => {
       if (settled || dumpCode === undefined || restoreCode === undefined) return;

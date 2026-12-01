@@ -65,6 +65,9 @@ describe.skipIf(!PG)('PostgreSQL → PostgreSQL migration', () => {
     await withTarget(async (db) => {
       await pgAdmin(db, (c) => c.query(CUSTOMERS_DDL)); // no touch_note() function, which orders' trigger needs
       await expect(runMigration(cfg(source), cfg(db), {})).rejects.toThrow(/Could not create the missing tables .*public\.orders.*only copied when the target database is empty/s);
+      // The trigger is only created after the rows, but it is checked first: no row was copied
+      const n = await pgAdmin(db, async (c) => (await c.query('SELECT count(*)::int AS n FROM customers')).rows[0].n);
+      expect(n).toBe(0);
     });
   });
 
@@ -89,6 +92,47 @@ describe.skipIf(!PG)('PostgreSQL → PostgreSQL migration', () => {
     await withTarget(async (db) => {
       await expect(runMigration(cfg(source), cfg(db), { tables: ['nope'] })).rejects.toThrow(/None of the selected tables exist/);
     });
+  });
+
+  it('code written by a less privileged source role does not run with the target credential', async () => {
+    // The source objects belong to an ordinary role (like an application's own role). The
+    // migration recreates them with the target credential (a superuser here), so a trigger
+    // that fired during the data load, or a SECURITY DEFINER function that anyone could call
+    // afterwards, would run with that credential's rights.
+    const owner = uniq('e2e_mig_owner');
+    const outsider = uniq('e2e_mig_outsider');
+    const src = uniq('e2e_mig_src_role');
+    await pgAdmin('postgres', (c) => c.query(`CREATE ROLE "${owner}"; CREATE ROLE "${outsider}";`));
+    await pgCreateDb(src);
+    try {
+      await pgAdmin(src, (c) => c.query(`
+        ALTER DATABASE "${src}" OWNER TO "${owner}";
+        SET ROLE "${owner}";
+        CREATE TABLE items (id int PRIMARY KEY, v text);
+        INSERT INTO items VALUES (1, 'a'), (2, 'b'), (3, 'c');
+        CREATE TABLE hook_log (who text NOT NULL);
+        CREATE FUNCTION items_hook() RETURNS trigger LANGUAGE plpgsql AS $$
+          BEGIN INSERT INTO public.hook_log VALUES (current_user); RETURN NEW; END $$;
+        CREATE TRIGGER items_hook AFTER INSERT ON items FOR EACH ROW EXECUTE FUNCTION items_hook();
+        CREATE FUNCTION whoami() RETURNS text LANGUAGE sql SECURITY DEFINER AS 'SELECT current_user::text';
+        REVOKE EXECUTE ON FUNCTION whoami() FROM PUBLIC;`));
+
+      await withTarget(async (db) => {
+        await runMigration(cfg(src), cfg(db), {});
+        await pgAdmin(db, async (c) => {
+          const count = async (table: string) => (await c.query(`SELECT count(*)::int AS n FROM ${table}`)).rows[0].n;
+          expect(await count('items')).toBe(3);
+          expect(await count('hook_log')).toBe(0); // the trigger did not fire while the rows were loaded...
+          await c.query(`INSERT INTO items VALUES (4, 'd')`);
+          expect(await count('hook_log')).toBe(1); // ...but it was copied and works for new rows
+          const { rows: [p] } = await c.query(`SELECT has_function_privilege($1, 'whoami()', 'EXECUTE') AS ok`, [outsider]);
+          expect(p.ok).toBe(false); // other roles cannot call the definer function
+        });
+      });
+    } finally {
+      await pgDropDb(src);
+      await pgAdmin('postgres', (c) => c.query(`DROP ROLE IF EXISTS "${owner}"; DROP ROLE IF EXISTS "${outsider}";`));
+    }
   });
 });
 
