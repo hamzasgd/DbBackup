@@ -19,6 +19,7 @@ const integrationTests = [
   'src/services/db-access-guards.test.ts',
   'src/controllers/connection-limit.test.ts',
   'src/controllers/retention-limit.test.ts',
+  'src/services/retention.service.test.ts',
   'src/services/sync/sync-engine.service.test.ts',
   'src/test/sync/config-roundtrip.property.test.ts',
   'src/test/sync/conflict-resolver.test.ts',

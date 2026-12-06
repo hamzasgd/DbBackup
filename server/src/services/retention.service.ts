@@ -3,6 +3,29 @@ import { logger } from '../config/logger';
 import { notify } from './notification.service';
 import { deleteBackupArtifact } from './storage.service';
 
+/** Backup.triggeredBy of a backup started by an MCP key without the admin scope */
+export const MCP_KEY_TRIGGER = 'MCP_KEY';
+
+/**
+ * Keep-last-N windows: backups the owner started, and those an MCP key
+ * without the admin scope started. Each is rotated on its own, so such a key
+ * (which may not delete backups) cannot push the owner's backups out by
+ * starting N of its own.
+ */
+type Window = 'owner' | 'mcp';
+function windowOf(triggeredBy: string | null | undefined): Window {
+  return triggeredBy === MCP_KEY_TRIGGER ? 'mcp' : 'owner';
+}
+
+/** The backups past the last `keep` of each window (input newest first). */
+function pastWindow<T extends { triggeredBy: string | null }>(newestFirst: T[], keep: (w: Window) => number): T[] {
+  const seen: Record<Window, number> = { owner: 0, mcp: 0 };
+  return newestFirst.filter((b) => {
+    const w = windowOf(b.triggeredBy);
+    return ++seen[w] > keep(w);
+  });
+}
+
 export interface RetentionResult {
   connectionId: string | null;
   deleted: number;
@@ -11,8 +34,10 @@ export interface RetentionResult {
 
 /**
  * Enforce retention for a single connection based on its schedule settings.
- * Deletes backups older than `retentionDays` AND/OR keeps only the last `retentionCount`.
- * `connectionId: null` targets backups detached from deleted connections (env default policy).
+ * Deletes backups older than `retentionDays` AND/OR keeps only the last
+ * `retentionCount` of each window (see pastWindow). Only `userId`'s backups
+ * are considered: `connectionId: null` targets that account's backups
+ * detached from deleted connections (env default policy).
  */
 export async function enforceRetentionForConnection(
   connectionId: string | null,
@@ -27,6 +52,7 @@ export async function enforceRetentionForConnection(
     const cutoff = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000);
     const old = await prisma.backup.findMany({
       where: {
+        userId,
         connectionId,
         status: 'COMPLETED',
         createdAt: { lt: cutoff },
@@ -36,14 +62,14 @@ export async function enforceRetentionForConnection(
     old.forEach((b: { id: string }) => toDelete.add(b.id));
   }
 
-  // Rule 2: keep only last N
+  // Rule 2: keep only last N of each window
   if (retentionCount && retentionCount > 0) {
     const all = await prisma.backup.findMany({
-      where: { connectionId, status: 'COMPLETED' },
-      orderBy: { createdAt: 'desc' },
-      select: { id: true },
+      where: { userId, connectionId, status: 'COMPLETED' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      select: { id: true, triggeredBy: true },
     });
-    all.slice(retentionCount).forEach((b: { id: string }) => toDelete.add(b.id));
+    pastWindow(all, () => retentionCount).forEach((b) => toDelete.add(b.id));
   }
 
   if (toDelete.size === 0) {
@@ -51,7 +77,7 @@ export async function enforceRetentionForConnection(
   }
 
   const records = await prisma.backup.findMany({
-    where: { id: { in: [...toDelete] } },
+    where: { id: { in: [...toDelete] }, userId },
     select: { id: true, filePath: true, fileSize: true, storageType: true, storageKey: true },
   });
 
@@ -64,7 +90,7 @@ export async function enforceRetentionForConnection(
     freedBytes += BigInt(r.fileSize);
   }
 
-  await prisma.backup.deleteMany({ where: { id: { in: [...toDelete] } } });
+  await prisma.backup.deleteMany({ where: { id: { in: [...toDelete] }, userId } });
 
   logger.info(
     `🗑️  Retention: deleted ${toDelete.size} backup(s) for connection ${connectionId}`,
@@ -91,7 +117,8 @@ export async function enforceRetentionForConnection(
 /**
  * Bytes that retention will free once ONE more backup of this connection
  * completes: completed backups past the age cutoff, plus those pushed out of
- * the keep-last-N window by the new one. Mirrors enforceRetentionForConnection
+ * their keep-last-N window, where the new one (started by `triggeredBy`)
+ * takes a slot in its own. Mirrors enforceRetentionForConnection
  * (read-only), so the quota check can count a rotation's net size instead of
  * rejecting it for the old backup that is about to be deleted.
  */
@@ -99,13 +126,15 @@ export async function previewRetentionFreedBytes(
   connectionId: string,
   retentionDays: number,
   retentionCount: number | null,
+  userId: string,
+  triggeredBy: string | null = null,
 ): Promise<bigint> {
   const toDelete = new Map<string, bigint>();
 
   if (retentionDays > 0) {
     const cutoff = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000);
     const old = await prisma.backup.findMany({
-      where: { connectionId, status: 'COMPLETED', createdAt: { lt: cutoff } },
+      where: { userId, connectionId, status: 'COMPLETED', createdAt: { lt: cutoff } },
       select: { id: true, fileSize: true },
     });
     old.forEach((b) => toDelete.set(b.id, BigInt(b.fileSize)));
@@ -113,12 +142,14 @@ export async function previewRetentionFreedBytes(
 
   if (retentionCount && retentionCount > 0) {
     const all = await prisma.backup.findMany({
-      where: { connectionId, status: 'COMPLETED' },
-      orderBy: { createdAt: 'desc' },
-      select: { id: true, fileSize: true },
+      where: { userId, connectionId, status: 'COMPLETED' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      select: { id: true, fileSize: true, triggeredBy: true },
     });
-    // The incoming backup takes one of the N slots
-    all.slice(retentionCount - 1).forEach((b) => toDelete.set(b.id, BigInt(b.fileSize)));
+    // The incoming backup takes one of the N slots of its window
+    const incoming = windowOf(triggeredBy);
+    pastWindow(all, (w) => (w === incoming ? retentionCount - 1 : retentionCount))
+      .forEach((b) => toDelete.set(b.id, BigInt(b.fileSize)));
   }
 
   let total = BigInt(0);
@@ -183,12 +214,13 @@ export async function getRetentionPolicy(
  * Covers scheduled connections (schedule policy) and manual-only connections (env defaults).
  */
 export async function runGlobalRetentionSweep(userId?: string): Promise<RetentionResult[]> {
-  // Group by connectionId; NULL connectionId (backups kept after their
-  // connection was deleted) forms one group governed by the env default policy.
+  // Group by owner and connectionId; an owner's NULL connectionId (backups
+  // kept after their connection was deleted) forms one group governed by the
+  // env default policy.
   const connections = await prisma.backup.findMany({
     where: { status: 'COMPLETED', ...(userId ? { userId } : {}) },
     select: { connectionId: true, userId: true },
-    distinct: ['connectionId'],
+    distinct: ['userId', 'connectionId'],
   });
 
   // Per-owner retention caps, fetched once for the whole sweep

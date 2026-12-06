@@ -71,7 +71,7 @@ export function createBackupWorker(): Worker<BackupJobData> {
       // Fetch backup row for userId (denormalized) for notifications/retention
       const backupRecord = await prisma.backup.findUnique({
         where: { id: backupId },
-        select: { userId: true, connectionId: true, filePath: true, status: true, strategy: true },
+        select: { userId: true, connectionId: true, filePath: true, status: true, strategy: true, triggeredBy: true },
       });
       // Re-delivered after it already finished (the app died between marking it
       // COMPLETED and BullMQ recording that): never redo it or touch its file
@@ -125,6 +125,8 @@ export function createBackupWorker(): Worker<BackupJobData> {
             connectionId,
             policy.retentionDays,
             policy.retentionCount,
+            userId,
+            backupRecord?.triggeredBy ?? null,
           ).catch(() => BigInt(0));
           const verdict = await assertQuotaAllowsFile(userId, result.fileSize, reclaimable);
           if (!verdict.ok) {

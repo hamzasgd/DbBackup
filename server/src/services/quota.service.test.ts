@@ -96,7 +96,7 @@ describe('storage quota', () => {
 
       expect((await assertQuotaAllowsFile(user.id, BigInt(400))).ok).toBe(false);
 
-      const freed = await previewRetentionFreedBytes(conn.id, 0, 2);
+      const freed = await previewRetentionFreedBytes(conn.id, 0, 2, user.id);
       expect(freed).toBe(BigInt(400)); // only the oldest falls out of the window
       expect((await assertQuotaAllowsFile(user.id, BigInt(400), freed)).ok).toBe(true);
     });
@@ -105,9 +105,9 @@ describe('storage quota', () => {
       const conn = await mkConn();
       await addTo(conn.id, BigInt(100), new Date(Date.now() - 40 * 86400_000)); // expired AND outside window
       await addTo(conn.id, BigInt(200), new Date(Date.now() - 86400_000));
-      expect(await previewRetentionFreedBytes(conn.id, 30, null)).toBe(BigInt(100));
-      expect(await previewRetentionFreedBytes(conn.id, 30, 1)).toBe(BigInt(300));
-      expect(await previewRetentionFreedBytes(conn.id, 0, null)).toBe(BigInt(0));
+      expect(await previewRetentionFreedBytes(conn.id, 30, null, user.id)).toBe(BigInt(100));
+      expect(await previewRetentionFreedBytes(conn.id, 30, 1, user.id)).toBe(BigInt(300));
+      expect(await previewRetentionFreedBytes(conn.id, 0, null, user.id)).toBe(BigInt(0));
     });
 
     it('still blocks when the rotation itself does not fit, and says what retention frees', async () => {
