@@ -223,15 +223,20 @@ export async function setUserStatus(req: AuthRequest, res: Response, next: NextF
       return void res.json({ success: true, data: { id: target.id, isActive: target.isActive, unchanged: true } });
     }
 
-    // Suspending also bumps tokenVersion: refresh tokens die immediately, so a
-    // suspended user cannot mint new access tokens while isActive propagates.
-    const updated = await prisma.user.update({
-      where: { id: targetId },
-      data: {
-        isActive,
-        ...(isActive ? {} : { tokenVersion: { increment: 1 } }),
-      },
-      select: { id: true, email: true, isActive: true },
+    // Suspending ends every session: tokenVersion++ rejects the access tokens
+    // and every refresh token issued before, and the refresh token rows are
+    // deleted, so none of them comes back when the account is reactivated.
+    const updated = await prisma.$transaction(async (tx) => {
+      const u = await tx.user.update({
+        where: { id: targetId },
+        data: {
+          isActive,
+          ...(isActive ? {} : { tokenVersion: { increment: 1 } }),
+        },
+        select: { id: true, email: true, isActive: true },
+      });
+      if (!isActive) await tx.refreshToken.deleteMany({ where: { userId: targetId } });
+      return u;
     });
 
     if (!isActive) {

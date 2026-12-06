@@ -67,8 +67,10 @@ export function generateAccessToken(payload: TokenPayload): string {
 
 export function generateRefreshToken(payload: TokenPayload): string {
   // jwtid makes every token unique: two logins (or a login and a refresh) in the
-  // same second otherwise produced the same token and hit the unique index (HTTP 409)
-  return jwt.sign({ userId: payload.userId, email: payload.email }, jwtSecret('refresh'), {
+  // same second otherwise produced the same token and hit the unique index (HTTP 409).
+  // tokenVersion: refreshToken() rejects a token issued before the last
+  // revoke-all, password change or suspension, even if its row survived.
+  return jwt.sign({ userId: payload.userId, email: payload.email, tokenVersion: payload.tokenVersion ?? 0 }, jwtSecret('refresh'), {
     expiresIn: process.env.JWT_REFRESH_EXPIRES_IN || '7d',
     jwtid: uuidv4(),
     algorithm: JWT_ALG,

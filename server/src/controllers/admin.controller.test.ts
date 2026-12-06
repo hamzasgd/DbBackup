@@ -4,6 +4,11 @@ import { AuthRequest, requireAdmin } from '../middleware/auth.middleware';
 import { getPlatformStats, listUsers, getUserDetail, setUserStatus } from './admin.controller';
 import { prisma } from '../config/database';
 import { DatabaseType } from '@prisma/client';
+import { refreshToken } from './auth.controller';
+import { generateRefreshToken, hashRefreshToken } from '../services/token.service';
+
+// Refresh tokens are signed with a secret derived from the master key when JWT_* are unset
+process.env.ENCRYPTION_KEY_PRIMARY = process.env.ENCRYPTION_KEY_PRIMARY ?? '3'.repeat(64);
 
 /** Integration tests for the super-admin controller (real test Postgres). */
 describe('AdminController', () => {
@@ -195,6 +200,36 @@ describe('AdminController', () => {
       await setUserStatus(req2, res2, vi.fn() as NextFunction);
       const revived = await prisma.user.findUnique({ where: { id: target.id }, select: { isActive: true } });
       expect(revived?.isActive).toBe(true);
+    });
+
+    it('ends the suspended account\'s sessions for good: an old refresh token does not work after reactivation', async () => {
+      const issue = async () => {
+        const { tokenVersion } = await prisma.user.findUniqueOrThrow({ where: { id: target.id } });
+        const token = generateRefreshToken({ userId: target.id, email: target.email, tokenVersion });
+        await prisma.refreshToken.create({ data: { token: hashRefreshToken(token), userId: target.id, expiresAt: new Date(Date.now() + 86400_000) } });
+        return token;
+      };
+      const refresh = async (token: string) => {
+        const res = { json: vi.fn(), cookie: vi.fn(), clearCookie: vi.fn() } as unknown as Response & { json: ReturnType<typeof vi.fn> };
+        const next = vi.fn();
+        await refreshToken({ headers: { cookie: `dbbk_refresh=${encodeURIComponent(token)}`, 'x-dbbk-csrf': '1' }, ip: '127.0.0.1' } as never, res, next);
+        return next.mock.calls[0]?.[0]?.statusCode ?? (res.json.mock.calls.length ? 200 : 0);
+      };
+      const setStatus = (isActive: boolean) =>
+        setUserStatus(mkReq({ userId: admin.id, email: admin.email, role: 'ADMIN' }, { params: { id: target.id }, body: { isActive } }), mkRes(), vi.fn() as NextFunction);
+
+      const kept = await issue();
+      expect(await refresh(await issue())).toBe(200); // a working session to begin with
+      await setStatus(false);
+      expect(await prisma.refreshToken.count({ where: { userId: target.id } })).toBe(0);
+      await setStatus(true);
+      expect(await refresh(kept)).toBe(401);
+
+      // Even if a row survived (a refresh in flight while the account was suspended), its version is stale
+      const before = await issue();
+      await prisma.user.update({ where: { id: target.id }, data: { tokenVersion: { increment: 1 } } });
+      expect(await refresh(before)).toBe(401);
+      expect(await refresh(await issue())).toBe(200);
     });
 
     it('rejects self-suspension and no-ops an unchanged status', async () => {
