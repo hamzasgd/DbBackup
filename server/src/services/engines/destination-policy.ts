@@ -75,6 +75,7 @@ async function appServices(): Promise<AppService[]> {
 
 /** The first account (registration locks after it) or an ADMIN. */
 export async function isInstallOwner(userId: string): Promise<boolean> {
+  if (!userId) return false;
   const user = await prisma.user.findUnique({ where: { id: userId }, select: { role: true } });
   if (!user) return false;
   if (user.role === 'ADMIN') return true;
