@@ -53,7 +53,9 @@ export async function migrateMySQL2MySQL(
 ): Promise<{ rowsMigrated: number }> {
   const srcRef = await getEngineHostPort(src);
   const dstRef = await getEngineHostPort(dst);
-  const files = new TlsFiles();
+  // One set of TLS files per side: the names are fixed (ca.crt, client.key)
+  const srcFiles = new TlsFiles();
+  const dstFiles = new TlsFiles();
 
   try {
     const dumpCmd = src.type === 'MARIADB' ? 'mariadb-dump' : 'mysqldump';
@@ -72,7 +74,7 @@ export async function migrateMySQL2MySQL(
         cmd: dumpCmd,
         args: [
           `-h${srcRef.host}`, `-P${srcRef.port}`, `-u${src.username}`,
-          ...mysqlCliTlsArgs(src, dumpCmd, !!srcRef.tunnel, files),
+          ...mysqlCliTlsArgs(src, dumpCmd, !!srcRef.tunnel, srcFiles),
           '--single-transaction', '--routines', '--triggers', '--events', '--add-drop-table',
           '--', // end of options: database + table names below can never be read as flags
           src.database,
@@ -84,7 +86,7 @@ export async function migrateMySQL2MySQL(
         cmd: restoreCmd,
         args: [
           `-h${dstRef.host}`, `-P${dstRef.port}`, `-u${dst.username}`,
-          ...mysqlCliTlsArgs(dst, restoreCmd, !!dstRef.tunnel, files),
+          ...mysqlCliTlsArgs(dst, restoreCmd, !!dstRef.tunnel, dstFiles),
           // The source server controls the dump: run its SQL, refuse client commands (\! shell, source, connect)
           ...mysqlRestoreGuardArgs(restoreCmd),
           '--',
@@ -104,7 +106,8 @@ export async function migrateMySQL2MySQL(
     });
     return { rowsMigrated: -1 }; // -1 indicates stream method
   } finally {
-    files.cleanup();
+    srcFiles.cleanup();
+    dstFiles.cleanup();
     if (srcRef.tunnel) srcRef.tunnel.close();
     if (dstRef.tunnel) dstRef.tunnel.close();
   }

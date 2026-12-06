@@ -18,6 +18,8 @@ export const PG = dbUrl('E2E_POSTGRES_URL');
 export const MARIADB = dbUrl('E2E_MARIADB_URL');
 export const MONGO = dbUrl('E2E_MONGODB_URL');
 export const REDIS = dbUrl('E2E_REDIS_URL');
+/** A Redis that only accepts TLS, with a certificate from E2E_TLS_CA_FILE for DNS:localhost only */
+export const REDIS_TLS = dbUrl('E2E_REDIS_TLS_URL');
 export const APP_DB = process.env.E2E_APP_DATABASE_URL ?? null;
 export const TLS_CA = process.env.E2E_TLS_CA_FILE ? fs.readFileSync(process.env.E2E_TLS_CA_FILE, 'utf8') : null;
 export const TLS_WRONG_CA = process.env.E2E_TLS_WRONG_CA_FILE ? fs.readFileSync(process.env.E2E_TLS_WRONG_CA_FILE, 'utf8') : null;
@@ -50,10 +52,11 @@ export function engineConfig(
 
 // ── Postgres admin helpers
 
-export async function pgAdmin<T>(database: string, fn: (c: PgClient) => Promise<T>): Promise<T> {
+/** Runs `fn` with a client connected to `database`, as the E2E_POSTGRES_URL user or as `login`. */
+export async function pgAdmin<T>(database: string, fn: (c: PgClient) => Promise<T>, login?: { user: string; password: string }): Promise<T> {
   const c = new PgClient({
-    host: PG!.hostname, port: Number(PG!.port), user: decodeURIComponent(PG!.username),
-    password: decodeURIComponent(PG!.password), database,
+    host: PG!.hostname, port: Number(PG!.port), user: login?.user ?? decodeURIComponent(PG!.username),
+    password: login?.password ?? decodeURIComponent(PG!.password), database,
   });
   await c.connect();
   try {
@@ -80,6 +83,8 @@ export async function pgFingerprint(database: string): Promise<Record<string, st
     const { rows } = await c.query(
       `SELECT n.nspname AS s, c.relname AS t FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
         WHERE c.relkind = 'r' AND n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE 'pg_toast%'
+          -- not other sessions' temporary tables (a restore's psql may still be exiting)
+          AND c.relpersistence <> 't'
         ORDER BY 1, 2`,
     );
     const out: Record<string, string> = {};

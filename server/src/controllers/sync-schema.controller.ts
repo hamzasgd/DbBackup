@@ -105,8 +105,8 @@ export async function createMissingTables(
     }
 
     // Decrypt the stored connections into engine configs
-    const sourceConfig = toEngineConfig(config.sourceConnection);
-    const targetConfig = toEngineConfig(config.targetConnection);
+    const sourceConfig = await toEngineConfig(config.sourceConnection);
+    const targetConfig = await toEngineConfig(config.targetConnection);
 
     // Create missing tables
     await schemaValidatorService.createMissingTables(

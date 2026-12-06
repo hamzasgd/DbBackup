@@ -196,7 +196,7 @@ class Runner {
     await this.update({ status: 'STARTING', error: null });
     let check;
     try {
-      check = await checkLiveSource(toEngineConfig(source));
+      check = await checkLiveSource(await toEngineConfig(source));
     } catch (err) {
       await this.update({ status: 'RECONNECTING', error: messageOf(err).slice(0, 4000) });
       await this.sleepUnlessClosed(30_000);
@@ -238,7 +238,7 @@ class Runner {
     const pending = { inserted: 0, updated: 0, deleted: 0, transactions: 0 };
     const notes: string[] = [];
 
-    const stream = await startLiveStream(toEngineConfig(source), toEngineConfig(target), {
+    const stream = await startLiveStream(await toEngineConfig(source), await toEngineConfig(target), {
       serverId: ls.serverId,
       start: position,
       onProgress: (p: LiveProgress) => {

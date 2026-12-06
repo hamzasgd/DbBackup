@@ -7,7 +7,7 @@ import { prisma } from './config/database';
 import { initCrypto } from './services/crypto.service';
 import fs from 'fs';
 import path from 'path';
-import { upgradeLegacyRefreshTokens } from './services/token.service';
+import { upgradeLegacyRefreshTokens, checkJwtSecrets } from './services/token.service';
 import { markWorkersStarted } from './services/health.service';
 
 /** Loud warnings for common environment-file exposure mistakes. */
@@ -23,6 +23,9 @@ function auditEnvFileSecurity(): void {
   }
   if (process.env.NODE_ENV === 'production' && typeof process.getuid === 'function' && process.getuid() === 0) {
     logger.warn('⚠️  Running as root in production — use a dedicated unprivileged user for the app');
+  }
+  if (process.env.NODE_ENV === 'production' && !process.env.REDIS_PASSWORD) {
+    logger.warn('⚠️  REDIS_PASSWORD is not set — give Redis a password (requirepass) so only the app can read and change its job queues');
   }
   // KMS mode always makes the KMS key primary (key-manager.ts); plaintext env keys
   // left alongside it are decrypt-only and KeyManager warns about them itself.
@@ -91,6 +94,7 @@ async function bootstrap() {
     refuseExtraInstances();
     auditEnvFileSecurity();
     await initCrypto();
+    checkJwtSecrets();
     ensureStorageDir(getStoragePath());
     await cleanupOrphanedDrills();
     const upgraded = await upgradeLegacyRefreshTokens();

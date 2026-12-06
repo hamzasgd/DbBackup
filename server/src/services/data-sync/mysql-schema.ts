@@ -338,6 +338,20 @@ export function assertAdditive(sql: string): void {
   throw new Error(`Refused a schema statement that is not purely additive: ${sql.slice(0, 200)}`);
 }
 
+/**
+ * The statement that creates `table` on the target from the source's SHOW CREATE TABLE
+ * text. That text comes from the source server, so it must create that same table and
+ * pass assertAdditive, like every other schema statement sent to the target.
+ */
+export function createTableStatement(table: string, showCreate: unknown): string {
+  const sql = (typeof showCreate === 'string' ? showCreate : '').replace(/^CREATE TABLE /, 'CREATE TABLE IF NOT EXISTS ');
+  if (!sql.startsWith(`CREATE TABLE IF NOT EXISTS \`${table.replace(/`/g, '``')}\` (`)) {
+    throw new Error(`Refused: the source's SHOW CREATE TABLE for ${table} is not a CREATE TABLE of that table`);
+  }
+  assertAdditive(sql);
+  return sql;
+}
+
 export async function applyMysqlSchema(
   dst: mysql2.Connection,
   report: SchemaReport,

@@ -67,38 +67,46 @@ export async function uploadBackupFile(
   return null;
 }
 
-// Cache S3 clients by credentials fingerprint to avoid creating new clients per operation
+// S3 clients, cached per full credential (region, endpoint, key id AND secret):
+// a client is only ever reused for the exact credential it was built with, so
+// another account typing the same key id with any secret gets its own client.
 const s3Cache = new Map<string, { client: S3Client; createdAt: number }>();
 const S3_CLIENT_TTL = 10 * 60 * 1000; // 10 minutes
 
-function buildS3Client(settings: {
+/** Exported for tests. */
+export function buildS3Client(settings: {
   region: string;
   accessKeyId: string;
   secretAccessKey: string;
   endpoint?: string | null;
 }): S3Client {
   if (settings.endpoint) parseSafeEndpoint(settings.endpoint);
-  const decryptedKey = decrypt(settings.accessKeyId);
+  const accessKeyId = decrypt(settings.accessKeyId);
+  const secretAccessKey = decrypt(settings.secretAccessKey);
   const cacheKey = crypto.createHash('sha256')
-    .update(`${settings.region}:${decryptedKey}:${settings.endpoint ?? ''}`)
+    .update(JSON.stringify([settings.region, settings.endpoint ?? '', accessKeyId, secretAccessKey]))
     .digest('hex');
+  const now = Date.now();
   const cached = s3Cache.get(cacheKey);
-  if (cached && Date.now() - cached.createdAt < S3_CLIENT_TTL) {
+  if (cached && now - cached.createdAt < S3_CLIENT_TTL) {
     return cached.client;
+  }
+  for (const [key, entry] of s3Cache) {
+    if (now - entry.createdAt >= S3_CLIENT_TTL) {
+      entry.client.destroy();
+      s3Cache.delete(key);
+    }
   }
 
   const client = new S3Client({
     region: settings.region,
-    credentials: {
-      accessKeyId: decryptedKey,
-      secretAccessKey: decrypt(settings.secretAccessKey),
-    },
+    credentials: { accessKeyId, secretAccessKey },
     ...(settings.endpoint
       ? { endpoint: settings.endpoint, forcePathStyle: true }
       : {}),
   });
 
-  s3Cache.set(cacheKey, { client, createdAt: Date.now() });
+  s3Cache.set(cacheKey, { client, createdAt: now });
   return client;
 }
 

@@ -140,6 +140,7 @@ export const scheduleSchema = z.object({
 export const migrationSchema = z.object({
   sourceConnectionId: z.string().uuid('Invalid source connection ID'),
   targetConnectionId: z.string().uuid('Invalid target connection ID'),
+  targetOwnsObjects: z.boolean().optional(),
 });
 
 // Export schemas

@@ -124,7 +124,7 @@ export async function listAccessTables(req: AuthRequest, res: Response, next: Ne
     const conn = await prisma.connection.findFirst({ where: { id: String(req.query.connectionId), userId: req.user!.userId } });
     if (!conn) throw new AppError('Connection not found', 404);
     if (!SUPPORTED.has(conn.type)) throw new AppError('Database access works with MySQL and MariaDB connections', 400);
-    const config = toEngineConfig(conn);
+    const config = await toEngineConfig(conn);
     const database = String(req.query.database || config.database);
     const tables = await listTables(config, database).catch(provisionFailed);
     res.json({ success: true, data: { database, tables } });
@@ -148,7 +148,7 @@ export async function createAccess(req: AuthRequest, res: Response, next: NextFu
     try { privileges = normalizePrivileges(body.privileges, tables.length > 0); } catch (e) { throw new AppError((e as Error).message, 400); }
     await assertWritesAllowed(conn, privileges);
     const username = await uniqueUsername(body.username, body.name);
-    const config = toEngineConfig(conn);
+    const config = await toEngineConfig(conn);
     // Stored encrypted: the name comes from the decrypted config
     const database = body.database ?? config.database;
     const maxConnections = body.maxConnections ?? 5;
@@ -191,7 +191,7 @@ export async function updateAccess(req: AuthRequest, res: Response, next: NextFu
     const rightsChanged = privileges.join() !== a.privileges.join() || tables.join('\n') !== a.tables.join('\n') || maxConnections !== a.maxConnections;
     if (rightsChanged) {
       await assertWritesAllowed(a.connection, privileges);
-      await updateBackendUser(toEngineConfig(a.connection), a.backendUser, a.backendHost, { database: a.database, tables, privileges, maxConnections }).catch(provisionFailed);
+      await updateBackendUser(await toEngineConfig(a.connection), a.backendUser, a.backendHost, { database: a.database, tables, privileges, maxConnections }).catch(provisionFailed);
     }
     const expiresAt = body.expiresAt === undefined ? a.expiresAt : body.expiresAt ? new Date(body.expiresAt) : null;
     const updated = await prisma.dbAccess.update({
@@ -230,7 +230,7 @@ export async function deleteAccess(req: AuthRequest, res: Response, next: NextFu
     closeAccessSessions(a.id, 'The access was removed');
     let warning: string | null = null;
     try {
-      await dropBackendUser(toEngineConfig(a.connection), a.backendUser, a.backendHost);
+      await dropBackendUser(await toEngineConfig(a.connection), a.backendUser, a.backendHost);
     } catch (e) {
       if (!force) {
         throw new AppError(

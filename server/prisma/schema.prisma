@@ -273,6 +273,12 @@ model Backup {
   storageKey   String?
   /// Where the dump ran: TUNNEL | SSH_SERVER
   strategy     String          @default("TUNNEL")
+  /// Who asked for it: null = the account owner (web UI, API, schedule, an
+  /// MCP key with the admin scope or an owner-approved MCP call);
+  /// MCP_KEY = an MCP key without the admin scope. Keep-last-N retention
+  /// rotates the two groups separately, so such a key cannot push the
+  /// owner's backups out of the window.
+  triggeredBy  String?
   drills       RestoreDrill[]  @relation("DrillBackup")
   restores     Restore[]       @relation("RestoreBackup")
   startedAt    DateTime?

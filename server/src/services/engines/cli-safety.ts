@@ -150,31 +150,25 @@ function pgAtLeast(v: { major: number; minor: number } | null, since: Record<num
 }
 
 /**
- * Line to send to psql before the SQL of a plain-format dump:
- * `\restrict <random key>`. In restricted mode psql still runs every SQL
- * statement but refuses all backslash commands except `\unrestrict <key>`,
- * and the dump can't know the key. Returns '' (with a one-time warning)
- * when psql is too old to have \restrict; the restore still works then.
- *
- * Pass `dumpBin` for a live `pg_dump | psql` pipe: pg_dump releases with
- * \restrict start their output with their own random key already, and a
- * second \restrict would be an error under ON_ERROR_STOP, so no line is
- * added in that case.
+ * A random key for psql's `\restrict`. In restricted mode psql still runs every
+ * SQL statement but refuses all backslash commands except `\unrestrict <key>`,
+ * and the SQL it runs can't know the key. Returns null (with a one-time
+ * warning) when psql is too old to have \restrict; restores and migrations
+ * still work then, and PgRestoreGuard refuses psql commands itself.
  */
-export function psqlRestrictLine(psqlBin = 'psql', dumpBin?: string): string {
+export function psqlRestrictKey(psqlBin = 'psql'): string | null {
   const psql = pgVersion(psqlBin);
   if (!pgAtLeast(psql, PG_RESTRICT_SINCE, 18)) {
     warnOnce(`restrict:${psqlBin}`,
-      `${psqlBin} ${psql?.text ?? '(unknown version)'} has no \\restrict, so plain-SQL restores and PostgreSQL migrations ` +
-      `can run psql commands embedded in the SQL (for example \\! shell commands). ${PG_CLIENT_ADVICE}`);
-    return '';
+      `${psqlBin} ${psql?.text ?? '(unknown version)'} has no \\restrict, so PostgreSQL restores and migrations ` +
+      `rely only on their own check for psql commands in the SQL (for example \\! shell commands). ${PG_CLIENT_ADVICE}`);
+    return null;
   }
   if (!pgAtLeast(psql, PG_UNRESTRICT_FIXED_SINCE, 19)) {
     warnOnce(`unrestrict:${psqlBin}`,
       `${psqlBin} ${psql!.text} is affected by CVE-2026-18408 (\\unrestrict expands its argument), so \\restrict ` +
-      `only partly protects plain-SQL restores and PostgreSQL migrations. ${PG_CLIENT_ADVICE}`);
+      `only partly protects PostgreSQL restores and migrations. ${PG_CLIENT_ADVICE}`);
   }
-  if (dumpBin && pgAtLeast(pgVersion(dumpBin), PG_RESTRICT_SINCE, 18)) return '';
   // Hex is alphanumeric, which is all \restrict accepts
-  return `\\restrict ${crypto.randomBytes(24).toString('hex')}\n`;
+  return crypto.randomBytes(24).toString('hex');
 }

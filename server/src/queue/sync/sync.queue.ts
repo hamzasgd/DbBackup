@@ -1,4 +1,4 @@
-import { Queue, Worker, Job } from 'bullmq';
+import { Queue, Worker, Job, UnrecoverableError } from 'bullmq';
 import { getRedisConfig } from '../../config/redis';
 import { prisma } from '../../config/database';
 import { logger } from '../../config/logger';
@@ -7,6 +7,7 @@ import { notify } from '../../services/notification.service';
 import { engineFactory } from '../../services/engines/engine.factory';
 import { ConnectionConfig } from '../../services/engines/base.engine';
 import { connectionToConfig } from '../../services/sync/sync-utils';
+import { assertWritable } from '../../services/write-protection';
 import { SyncStatus } from '@prisma/client';
 import { executeFullSync, SYNC_PROGRESS_CHANNEL } from './handlers/full-sync.handler';
 import { executeIncrementalSync } from './handlers/incremental-sync.handler';
@@ -88,8 +89,18 @@ export function createSyncWorker(): Worker<SyncJobData> {
       });
 
       try {
-        const sourceConfig = connectionToConfig(config.sourceConnection);
-        const targetConfig = connectionToConfig(config.targetConnection);
+        // Checked again here: write protection may have been turned on while
+        // the job waited, and scheduled runs never pass the controllers. Not
+        // retried: only the owner can lift it.
+        try {
+          assertWritable(config.targetConnection, 'sync data into it');
+          if (config.direction === 'BIDIRECTIONAL') assertWritable(config.sourceConnection, 'sync data into it');
+        } catch (e) {
+          throw new UnrecoverableError((e as Error).message);
+        }
+
+        const sourceConfig = await connectionToConfig(config.sourceConnection);
+        const targetConfig = await connectionToConfig(config.targetConnection);
 
         const sourceEngine = engineFactory(sourceConfig);
         const targetEngine = engineFactory(targetConfig);

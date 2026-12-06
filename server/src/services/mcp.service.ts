@@ -1,3 +1,4 @@
+import type { ConnectionConfig } from './engines/base.engine';
 import crypto from 'crypto';
 import { randomUUID as uuidv4 } from 'crypto';
 import { prisma } from '../config/database';
@@ -7,6 +8,7 @@ import { addBackupJob } from '../queue/backup.queue';
 import { getHeartbeatSummary } from './heartbeat.service';
 import { getStorageUsage } from './storage-alerts.service';
 import { deleteBackupArtifact } from './storage.service';
+import { MCP_KEY_TRIGGER } from './retention.service';
 import { verifyBackup } from './verification.service';
 import path from 'path';
 import { toEngineConfig, type StoredConnection } from './engines/connection-config';
@@ -28,6 +30,17 @@ export interface McpToolContext {
   scopes: McpScope[];
   ip?: string;
   approvalRequired?: boolean;
+  /** The account owner approved this call (approveMcpAction) */
+  ownerApproved?: boolean;
+}
+
+/**
+ * Backup.triggeredBy for a backup this call starts: null when it acts for the
+ * owner (an admin-scoped key, which may delete backups anyway, or a call the
+ * owner approved), MCP_KEY otherwise.
+ */
+export function backupTriggeredBy(ctx: McpToolContext): string | null {
+  return ctx.scopes.includes('admin') || ctx.ownerApproved ? null : MCP_KEY_TRIGGER;
 }
 
 export interface McpToolDef {
@@ -43,7 +56,7 @@ function short(s: unknown, n = 400): string {
   return str.length > n ? `${str.slice(0, n)}…` : str;
 }
 
-function buildEngineConfig(conn: StoredConnection) {
+function buildEngineConfig(conn: StoredConnection): Promise<ConnectionConfig> {
   return toEngineConfig(conn);
 }
 
@@ -105,7 +118,7 @@ export const MCP_TOOLS: McpToolDef[] = [
     },
     async handler(args, ctx) {
       const conn = await ownedConnection(ctx, args.connectionId);
-      const engine = engineFactory(buildEngineConfig(conn));
+      const engine = engineFactory(await buildEngineConfig(conn));
       const result = await engine.testConnection();
       return short(result);
     },
@@ -191,6 +204,8 @@ export const MCP_TOOLS: McpToolDef[] = [
           status: 'PENDING',
           format,
           startedAt: new Date(),
+          // Rotates only among this kind of backup (see Backup.triggeredBy)
+          triggeredBy: backupTriggeredBy(ctx),
         },
       });
       await addBackupJob({
@@ -378,6 +393,7 @@ export async function approveMcpAction(userId: string, approvalId: string): Prom
     keyName: key.name,
     scopes: key.scopes as McpScope[],
     approvalRequired: false, // already approved
+    ownerApproved: true,
   });
 
   await prisma.mcpApproval.update({

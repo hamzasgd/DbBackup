@@ -1,3 +1,4 @@
+import { DestinationRefusedError } from './engines/destination-policy';
 import { prisma } from '../config/database';
 import { AppError } from '../middleware/errorHandler';
 import { toEngineConfig, type StoredConnection } from './engines/connection-config';
@@ -80,10 +81,11 @@ export interface RestoreTargetCheck {
   busy: { restoreId: string; status: string } | null;
 }
 
-function safeConfig(conn: StoredConnection): ConnectionConfig | null {
+async function safeConfig(conn: StoredConnection): Promise<ConnectionConfig | null> {
   try {
-    return toEngineConfig(conn);
+    return await toEngineConfig(conn);
   } catch (err) {
+    if (err instanceof DestinationRefusedError) throw err;
     logger.warn(`Restore check: could not read connection ${conn.id}: ${err instanceof Error ? err.message : err}`);
     return null;
   }
@@ -113,7 +115,7 @@ export async function checkRestoreTarget(
   const target = await prisma.connection.findFirst({ where: { id: connId, userId } });
   if (!target) throw new AppError('Target connection not found', 404, 'NOT_FOUND');
 
-  const targetCfg = safeConfig(target);
+  const targetCfg = await safeConfig(target);
   if (!targetCfg) throw new AppError('The target connection’s settings could not be read', 400, 'TARGET_INVALID');
   const database = targetDatabase || targetCfg.database;
 
@@ -121,7 +123,7 @@ export async function checkRestoreTarget(
   if (backup.connectionId === target.id && database.toLowerCase() === backup.dbName.toLowerCase()) {
     reason = 'same-connection';
   } else if (backup.connection) {
-    const srcCfg = safeConfig(backup.connection);
+    const srcCfg = await safeConfig(backup.connection).catch(() => null);
     if (srcCfg && databaseAddress(srcCfg, backup.dbName) === databaseAddress(targetCfg, database)) {
       reason = 'same-address';
     }

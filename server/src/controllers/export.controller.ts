@@ -24,7 +24,7 @@ export async function exportTableData(req: AuthRequest, res: Response, next: Nex
     });
     if (!conn) throw new AppError('Connection not found', 404);
 
-    const config = toEngineConfig(conn);
+    const config = await toEngineConfig(conn);
 
     if (config.sshEnabled) {
       tunnel = new SSHTunnel(config);

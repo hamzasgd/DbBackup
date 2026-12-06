@@ -26,7 +26,7 @@ export const supportsTableCase = (type: string) => MYSQL_TYPES.has(type);
 
 /** Connects briefly (through SSH when set up) and reads the setting and the table names. */
 export async function tableCaseInfo(conn: StoredConnection, database?: string): Promise<TableCaseInfo> {
-  const config = toEngineConfig(conn);
+  const config = await toEngineConfig(conn);
   const { connection, tunnel } = await ConnectionFactory.createMySQLConnection(config, { connectTimeout: 15_000 });
   try {
     const [[setting]] = await connection.query('SELECT @@lower_case_table_names AS v') as unknown as [{ v: number | string }[]];

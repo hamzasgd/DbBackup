@@ -93,8 +93,9 @@ const limiter = rateLimit({
 });
 app.use('/api/', limiter);
 
-// Body parsing
-app.use(express.json({ limit: '10mb' }));
+// Body parsing (/mcp has its own, smaller limit below)
+const jsonBody = express.json({ limit: '10mb' });
+app.use((req, res, next) => (req.path === '/mcp' || req.path.startsWith('/mcp/') ? next() : jsonBody(req, res, next)));
 app.use(express.urlencoded({ extended: true }));
 app.use(compression() as unknown as RequestHandler);
 

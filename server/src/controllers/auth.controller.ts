@@ -143,7 +143,7 @@ export async function register(req: Request, res: Response, next: NextFunction):
     });
 
     const accessToken = generateAccessToken({ userId: user.id, email: user.email, tokenVersion: 0 });
-    const refreshToken = generateRefreshToken({ userId: user.id, email: user.email });
+    const refreshToken = generateRefreshToken({ userId: user.id, email: user.email, tokenVersion: 0 });
     await saveRefreshToken(user.id, refreshToken);
     setRefreshCookie(res, refreshToken);
 
@@ -216,7 +216,7 @@ export async function login(req: Request, res: Response, next: NextFunction): Pr
     }
 
     const accessToken = generateAccessToken({ userId: user.id, email: user.email, tokenVersion: user.tokenVersion });
-    const refreshToken = generateRefreshToken({ userId: user.id, email: user.email });
+    const refreshToken = generateRefreshToken({ userId: user.id, email: user.email, tokenVersion: user.tokenVersion });
     await saveRefreshToken(user.id, refreshToken, req.ip, req.headers['user-agent']);
     setRefreshCookie(res, refreshToken);
 
@@ -259,12 +259,14 @@ export async function refreshToken(req: Request, res: Response, next: NextFuncti
         where: { id: payload.userId },
         select: { id: true, email: true, isActive: true, tokenVersion: true },
       });
-      if (!user || !user.isActive) {
+      // A token from before the last revoke-all, password change or suspension
+      // (tokens issued before versions were added count as version 0)
+      if (!user || !user.isActive || (payload.tokenVersion ?? 0) !== user.tokenVersion) {
         throw new AppError('Invalid or expired refresh token', 401);
       }
 
       const newAccessToken = generateAccessToken({ userId: user.id, email: user.email, tokenVersion: user.tokenVersion });
-      const newRefreshToken = generateRefreshToken({ userId: user.id, email: user.email });
+      const newRefreshToken = generateRefreshToken({ userId: user.id, email: user.email, tokenVersion: user.tokenVersion });
 
       const expiresAt = new Date();
       expiresAt.setDate(expiresAt.getDate() + 7);
@@ -527,7 +529,7 @@ export async function passkeyLoginVerify(req: Request, res: Response, next: Next
     }
 
     const accessToken = generateAccessToken({ userId: user.id, email: user.email, tokenVersion: user.tokenVersion });
-    const refreshToken = generateRefreshToken({ userId: user.id, email: user.email });
+    const refreshToken = generateRefreshToken({ userId: user.id, email: user.email, tokenVersion: user.tokenVersion });
     await saveRefreshToken(user.id, refreshToken, req.ip, req.headers['user-agent']);
     setRefreshCookie(res, refreshToken);
 

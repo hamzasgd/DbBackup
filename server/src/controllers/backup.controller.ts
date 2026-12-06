@@ -16,6 +16,7 @@ import { logAudit } from '../services/audit.service';
 import { assertQuotaAllowsFile } from '../services/quota.service';
 import { runGlobalRetentionSweep } from '../services/retention.service';
 import { startRestoreDrill, cancelStaleDrill } from '../services/restore-drill.service';
+import { readTextPrefix } from '../utils/read-prefix';
 
 const STORAGE_PATH = getStoragePath();
 ensureStorageDir(STORAGE_PATH);
@@ -262,22 +263,20 @@ export async function restoreDryRun(req: AuthRequest, res: Response, next: NextF
     const { localPath, downloaded } = await ensureLocalBackupFile(req.user!.userId, backup);
     try {
       const { execFileSync } = await import('child_process');
-      const fs = await import('fs');
-      const { createGunzip } = await import('zlib');
-      const { pipeline } = await import('stream/promises');
 
+      // Only the first 5 MiB is looked at, decompressed in memory: nothing is
+      // written next to the backup (a whole decompressed copy used to be, and
+      // stayed there when reading it failed)
+      const PREVIEW_BYTES = 5 * 1024 * 1024;
       let content = '';
       if (localPath.endsWith('.gz')) {
-        const tmpPlain = localPath.replace(/\.gz$/, '');
-        await pipeline(fs.createReadStream(localPath), createGunzip(), fs.createWriteStream(tmpPlain));
-        content = fs.readFileSync(tmpPlain, 'utf8').slice(0, 5 * 1024 * 1024);
-        fs.unlinkSync(tmpPlain);
+        content = await readTextPrefix(localPath, PREVIEW_BYTES, true);
       } else if (backup.format === 'CUSTOM' || localPath.endsWith('.dump')) {
         try {
           content = execFileSync('pg_restore', ['--list', localPath], { encoding: 'utf8', timeout: 30000, env: cliEnv() });
         } catch { content = ''; }
       } else {
-        content = fs.readFileSync(localPath, 'utf8').slice(0, 5 * 1024 * 1024);
+        content = await readTextPrefix(localPath, PREVIEW_BYTES, false);
       }
 
       const tables = new Set<string>();

@@ -61,10 +61,21 @@ class TestSshServer {
 
 const ready = !!(PG && APP_DB);
 
+/**
+ * An ed25519 key pair. ssh2's generator sometimes (about 1 in 200) writes a
+ * 31-byte public key that its own parser then rejects; such pairs are skipped.
+ */
+function keyPair(): ReturnType<typeof utils.generateKeyPairSync> {
+  for (;;) {
+    const pair = utils.generateKeyPairSync('ed25519');
+    if (!(utils.parseKey(pair.public) instanceof Error)) return pair;
+  }
+}
+
 describe.skipIf(!ready)('SSH tunnel with host key pinning (trust on first use)', () => {
-  const clientKey = utils.generateKeyPairSync('ed25519');
-  const hostKeyA = utils.generateKeyPairSync('ed25519');
-  const hostKeyB = utils.generateKeyPairSync('ed25519');
+  const clientKey = keyPair();
+  const hostKeyA = keyPair();
+  const hostKeyB = keyPair();
   const ssh = new TestSshServer(clientKey.public);
   const db = uniq('e2e_ssh_pg');
   const out = tmpDir();
@@ -86,7 +97,8 @@ describe.skipIf(!ready)('SSH tunnel with host key pinning (trust on first use)',
 
     userId = randomUUID();
     connectionId = randomUUID();
-    await prisma.user.create({ data: { id: userId, name: 'ssh e2e', email: `${userId}@e2e.test`, passwordHash: 'x' } });
+    // An admin: the SSH server runs on this machine, which other accounts may not reach
+    await prisma.user.create({ data: { id: userId, name: 'ssh e2e', email: `${userId}@e2e.test`, passwordHash: 'x', role: 'ADMIN' } });
     await prisma.connection.create({
       data: {
         id: connectionId,

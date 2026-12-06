@@ -1,9 +1,12 @@
 import { decrypt, decryptIfPresent } from '../crypto.service';
 import { ConnectionConfig } from './base.engine';
+import { vetDestination } from './destination-policy';
 
 /** The columns of a `connections` row needed to build an engine config (values as stored, i.e. encrypted). */
 export interface StoredConnection {
   id: string;
+  /** The owner: decides where the connection may point (destination-policy.ts) */
+  userId: string;
   type: string;
   host: string;
   port: number;
@@ -45,14 +48,14 @@ function assertCliSafe(label: string, value: string | null | undefined): void {
   }
 }
 
-export function toEngineConfig(conn: StoredConnection): ConnectionConfig {
+export async function toEngineConfig(conn: StoredConnection): Promise<ConnectionConfig> {
   const config = buildConfig(conn);
   assertCliSafe('host', config.host);
   assertCliSafe('username', config.username);
   assertCliSafe('database', config.database);
   assertCliSafe('SSH host', config.sshHost);
   assertCliSafe('SSH username', config.sshUsername);
-  return config;
+  return vetDestination(config, conn.userId);
 }
 
 function buildConfig(conn: StoredConnection): ConnectionConfig {

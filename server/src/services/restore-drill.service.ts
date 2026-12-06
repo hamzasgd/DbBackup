@@ -51,7 +51,7 @@ async function runDrill(drillId: string, userId: string, backupId: string): Prom
     const conn = await prisma.connection.findUnique({ where: { id: backup.connectionId } });
     if (!conn) throw new Error('Source connection no longer exists');
 
-    const config: ConnectionConfig = toEngineConfig(conn);
+    const config: ConnectionConfig = await toEngineConfig(conn);
     const engine = engineFactory(config);
 
     // 1. Resolve a local plaintext copy (downloads from S3/Drive, decrypts .enc)

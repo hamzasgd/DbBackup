@@ -6,6 +6,7 @@
     "dev": "tsx watch src/index.ts",
     "build": "prisma generate && tsc",
     "start": "node dist/index.js",
+    "reencrypt": "node dist/scripts/reencrypt-credentials.js",
     "test": "vitest --run --project unit",
     "test:integration": "vitest --run --project integration",
     "test:e2e": "vitest --run --project e2e",

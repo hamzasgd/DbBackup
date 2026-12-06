@@ -83,12 +83,21 @@ mcpRouter.post('/', mcpLimiter, async (req, res: Response, next) => {
       return;
     }
 
-    const body = req.body as JsonRpcRequest | JsonRpcRequest[];
-    const messages = Array.isArray(body) ? body : [body];
+    // One message per request, as in the protocol version announced above
+    // (2025-06-18 has no JSON-RPC batches): mcpLimiter counts requests, so a
+    // batch would run any number of tool calls for one count.
+    if (Array.isArray(req.body)) {
+      res.status(400).json({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'JSON-RPC batches are not supported: send one message per request' } });
+      return;
+    }
+    const body = req.body as JsonRpcRequest;
+    if (!body || typeof body !== 'object' || typeof body.method !== 'string') {
+      res.status(400).json({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request' } });
+      return;
+    }
     const responses: unknown[] = [];
 
-    for (const msg of messages) {
-      if (!msg || typeof msg.method !== 'string') continue;
+    for (const msg of [body]) {
 
       // Notifications (no id) get a bare 202 — nothing to answer
       if (msg.id === undefined || msg.id === null) {
@@ -147,7 +156,7 @@ mcpRouter.post('/', mcpLimiter, async (req, res: Response, next) => {
       }
     }
 
-    res.json(Array.isArray(body) ? responses : responses[0]);
+    res.json(responses[0]);
   } catch (err) {
     logger.error('MCP endpoint error:', err);
     res.status(500).json({ jsonrpc: '2.0', id: null, error: { code: -32603, message: 'Internal error' } });

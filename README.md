@@ -52,6 +52,7 @@
 - **Model Context Protocol server** at `/mcp` (Streamable HTTP, JSON-RPC 2.0) — connect Claude Desktop, Claude Code, Cursor, Windsurf, VS Code, Cline, Zed, Goose, ZCode, Kiro, Codex CLI, Gemini CLI or Trae
 - **Scoped API keys** (`dbbk_mcp_…`, SHA-256-hashed at rest, shown once, instant revocation, optional expiry): **read ⊂ write ⊂ admin**, enforced per tool
 - **Agent tools**: list connections, test connectivity, list/get backups, trigger backups, verify, heartbeat status, storage usage, activity log, delete (admin) — restore deliberately not exposed
+- **Backups started by a key without the admin scope** count toward "keep last N" only among themselves: such a key cannot push your own backups out of the window. Calls you approve, and admin keys, rotate with your backups as before
 - **Every call audited** (key, tool, outcome, duration, IP) with live usage tracking; ready-made per-agent config snippets with copy buttons in Settings → AI/MCP
 - Rate-limited endpoint (120 req/min)
 
@@ -64,8 +65,9 @@
 - **Compare & Sync** (MySQL/MariaDB) — Bring a copy up to date by copying only what changed, from any provider to any provider: it only needs to read the source and write the target. Each table is split into chunks along its primary key and both servers checksum their own chunks (128-bit, so only checksums cross the network); in a chunk that differs, rows missing on the target are added, changed rows replaced and rows only on the target deleted. The source is read in one consistent snapshot. **Compare** is read-only and reports per table; **Sync** needs the target database name typed back, never runs with source and target being the same database, creates tables missing on the target, leaves tables that exist only on the target alone, and skips (and reports) tables whose columns differ or that have no primary key. Every run still reads all rows on both sides; it saves network and writes, not reading
 - **Run on the SSH server** (MySQL/MariaDB, opt-in per backup, restore and schedule) — Instead of running `mysqldump`/`mysql` on the DbBackup server through the SSH tunnel, run them on the connection's SSH server, next to the database: only the gzip-compressed data crosses the internet, and every query round trip stays local to that server. Much faster for distant databases (e.g. RDS behind a jump host). Needs the MySQL client and `gzip` on the SSH server and an SSH login allowed to run commands (a key limited with `restrict,port-forwarding` can only use the default). The password goes to a private option file in a `mktemp -d` directory (never a command line) that is removed when the command ends
 - **Safe restores** — A Restores panel shows every restore with its step (download, decrypt, restore), how much of the backup has been read, speed and time left, and how it ended (with the error). Restoring into the database a backup was taken from (the same connection, or another connection to the same host and database) needs the database name typed back; a second restore into a database that is already being restored is refused; a restore cut off by an app restart is marked failed instead of silently re-run
+- **PostgreSQL restores run backup code as its owner, all or nothing** — Every format is restored as one transaction: any error (a missing role, a truncated file, a plain backup restored over existing tables) leaves the database as it was. Code stored in the backup that runs during a restore (CHECK constraints, domains and generated columns while rows are loaded; a CHECK constraint added after the data) runs as the role that owns the table, inside a `SECURITY DEFINER` function where it cannot switch back to the restore login, so an ordinary role in the source database cannot use a restore to act as a superuser. psql commands in a backup (`\!`, `\o`, `\connect`, ...) are refused. The roles that own the backup's objects must exist on the target server (create them first), and the restore login must be a superuser or a member of them (without superuser rights, those roles also need CREATE on their schemas before the restore). Restores read archive formats through `pg_restore -f -` (a directory backup restores without parallel jobs)
 - **Scheduled Backups** — Cron-based automation (hourly, daily, weekly, monthly, or custom cron expressions)
-- **Cross-Engine Migration** — Migrate data between databases of different types (e.g., MySQL → PostgreSQL)
+- **Cross-Engine Migration** — Migrate data between databases of different types (e.g., MySQL → PostgreSQL). A PostgreSQL → PostgreSQL migration runs in one transaction, so a failed migration leaves the target as it was, and adds triggers only after the rows are in, so source triggers never run on the copied rows. Like a restore, the copied objects keep their source owners and privileges, and code written by a source role (CHECK constraints, domains, generated columns, index expressions, materialized views) runs as that role, never as the target login: those roles must exist on the target, and the target login must be a superuser or a member of them. For a source you trust, *Give copied objects to the target login* makes the target login own everything instead: no roles are needed, but the source's code then runs with the target login's rights (copied `SECURITY DEFINER` functions are then not executable by `PUBLIC`; grant `EXECUTE` to the roles that need them). psql commands in pg_dump's output are refused; the SQL itself comes from the source server, which the target has to trust
 - **Data Export** — Export individual tables as JSON, CSV, or SQL
 - **Retention Policies** — Age + "keep last N" rules per schedule, daily global sweep, and an on-demand **Purge Now** button
 - **Safe Connection Deletion** — Delete a connection while keeping its backup history & files (or clean everything)
@@ -237,13 +239,15 @@ Edit `server/.env` with your values:
 DATABASE_URL="postgresql://dbbackup:dbbackup_secret@localhost:5433/dbbackup?schema=public"
 JWT_ACCESS_SECRET=<random-string>
 JWT_REFRESH_SECRET=<different-random-string>
-ENCRYPTION_KEY=<64-hex-char-string>
+ENCRYPTION_KEY_PRIMARY=<64-hex-char-string>
 ```
 
 > **Generate secrets:**
 > ```bash
 > openssl rand -hex 32
 > ```
+>
+> Generate each one for this install. The encryption key protects every stored database password, SSH key and storage credential: in production the app refuses to start with a key copied from an example file, or with the example JWT secrets. If you already run with one, see [Rotating the encryption key](#rotating-the-encryption-key).
 
 ### 5. Run database migrations
 
@@ -343,7 +347,7 @@ Despite all of this, **security features reduce risk — they do not guarantee o
 | SSL on + CA certificate | Encryption required **and** the certificate is verified against the CA, including the host name |
 | + client certificate and key | Sent for mutual TLS |
 
-These settings apply to everything: backups and restores (`pg_dump`, `psql`, `pg_restore`, `mysqldump`, `mariadb-dump`, `mysql`, `mongodump`), migrations, exports, sync and verification. Paste your provider's CA certificate (for example the AWS RDS or DigitalOcean CA bundle) into the connection to get full verification. Through an SSH tunnel, PostgreSQL still checks the real host name; MySQL/MariaDB clients can only check the certificate chain there, and the tunnel is protected by its pinned host key.
+These settings apply to everything: backups and restores (`pg_dump`, `psql`, `pg_restore`, `mysqldump`, `mariadb-dump`, `mysql`, `mongodump`, `redis-cli`), migrations, exports, sync and verification. For Redis the app makes the TLS connection itself and hands `redis-cli` a private local socket, because `redis-cli` checks the certificate chain but not the host name (earlier versions ignored SSL for Redis and sent the password and the snapshot in plain text). Paste your provider's CA certificate (for example the AWS RDS or DigitalOcean CA bundle) into the connection to get full verification. Through an SSH tunnel, PostgreSQL still checks the real host name; MySQL/MariaDB clients can only check the certificate chain there, and the tunnel is protected by its pinned host key.
 
 ### SSH host keys
 
@@ -393,9 +397,41 @@ Set **`TRUST_PROXY`** to the exact number of proxy hops in front of the app: `1`
 
 If a connection reads its SSH key from a file (`sshPrivateKeyPath`), set **`SSH_KEY_DIR`** so those paths are confined to one directory. Without it the server would read whatever absolute path the connection names. Important if more than one person can create connections.
 
-### Docker default password
+### App database password (Docker)
 
-`docker-compose.yml` ships a default app-database password (`dbbackup`). Set `DB_PASSWORD` in your `.env` before `docker compose up` — don't run production on the default.
+`docker-compose.yml` requires **`DB_PASSWORD`** in your `.env` (`openssl rand -hex 32`) for the app database. Earlier versions defaulted it to `dbbackup`. If your install was created with that default, Postgres keeps the password it was first started with: set `DB_PASSWORD=dbbackup` to start as before, then change it in both places:
+
+```bash
+docker compose exec postgres psql -U dbbackup -c "ALTER USER dbbackup PASSWORD '<new password>'"
+```
+
+Then put the new value in `DB_PASSWORD` and run `docker compose up -d`.
+
+### Where connections may point
+
+The install owner (the first account, which registration locks after, or an admin) can point a connection anywhere, including a database on the same machine. Other accounts cannot reach the DbBackup server itself (loopback and link-local addresses) or the app's own Postgres and Redis (`DATABASE_URL`, `REDIS_HOST`/`REDIS_PORT`). The check runs when a connection is saved and again each time it is used. For connections without SSL the checked address is the one used, so a DNS answer that changes in between cannot redirect it. Through an SSH tunnel, the SSH host is checked.
+
+### Redis password
+
+Redis holds the job queues. `docker-compose.yml` requires **`REDIS_PASSWORD`** in your `.env` (`openssl rand -hex 32`) and starts Redis with it. Without Docker, set `requirepass` in your Redis configuration and the same value as `REDIS_PASSWORD` in `server/.env`. Job data never holds connection credentials (workers read and decrypt them from the app database when they run), but an open Redis still lets anything that reaches it read and change the queues.
+
+### Rotating the encryption key
+
+Stored credentials are encrypted with `ENCRYPTION_KEY_PRIMARY` (or `ENCRYPTION_KEY` when it is the only key). To replace the key, for example because it was copied from `server/.env.example` (older versions shipped `0101…` and `0000…` there, and the app now refuses them in production):
+
+1. Generate a new key: `openssl rand -hex 32`.
+2. Keep the old key so it can still read what it encrypted:
+   - if it is in `ENCRYPTION_KEY_PRIMARY`, move it to the next free `ENCRYPTION_KEY_V<n>` (`ENCRYPTION_KEY_V1` if you have none);
+   - if it is in `ENCRYPTION_KEY`, leave it there.
+3. Set the new key as `ENCRYPTION_KEY_PRIMARY` and restart the app. New values use it; old ones are still read with the old key. If `JWT_ACCESS_SECRET`/`JWT_REFRESH_SECRET` are not set, they are derived from this key, so everyone is signed out.
+4. Re-encrypt every stored credential with the new key:
+   - Docker: `docker compose exec dbbackup sh -c "cd server && node dist/scripts/reencrypt-credentials.js"`
+   - Otherwise, in `server/` (after `npm run build`): `npm run reencrypt`
+
+   It prints how many values it rewrote, and lists any that no configured key can decrypt (those are left as they are, and it exits with an error).
+5. Once it reports that every credential uses the primary key, remove the old key from the configuration and restart.
+
+If the old key was a published example, anyone who had a copy of the app database could decrypt it: after rotating, also change the database passwords, SSH keys and storage credentials stored in the app.
 
 ### Super admin
 

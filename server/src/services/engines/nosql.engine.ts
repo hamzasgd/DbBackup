@@ -4,7 +4,7 @@ import os from 'os';
 import path from 'path';
 import { BaseEngine, BackupResult, BackupOptions, RestoreOptions, TestConnectionResult, ConnectionConfig, DbInfo } from './base.engine';
 import { SSHTunnel } from '../ssh.service';
-import { TlsFiles, mongoCliTlsArgs } from './tls';
+import { TlsFiles, TlsRelay, mongoCliTlsArgs } from './tls';
 import { buildBackupPath } from './backup-path';
 import { watchOutputSize, watchProcessReads } from './output-watcher';
 import { cliEnv } from './cli-safety';
@@ -195,43 +195,66 @@ export class MongoEngine extends CliEngine {
 }
 
 export class RedisEngine extends CliEngine {
-  private cliArgs(port: number): string[] {
-    return [
-      '-h', this.config.sshEnabled ? '127.0.0.1' : this.config.host,
-      '-p', String(port),
-    ];
-  }
-
   /** redis-cli reads the password from REDISCLI_AUTH, which keeps it out of argv. */
   private redisEnv(): NodeJS.ProcessEnv {
     return cliEnv({ REDISCLI_AUTH: this.config.password || undefined });
   }
 
-  async testConnection(): Promise<TestConnectionResult> {
+  /**
+   * Runs `fn` with the redis-cli arguments that reach the server: through the SSH
+   * tunnel if there is one, and with SSL enabled through a TlsRelay (redis-cli's
+   * own TLS does not check the host name, and its password and the snapshot
+   * must not travel in plain text).
+   */
+  private async withServer<T>(fn: (cli: (args: string[], timeoutMs?: number) => Promise<{ stdout: string }>) => Promise<T>): Promise<T> {
     const { tunnel, port } = await this.openTunnel();
+    let relay: TlsRelay | null = null;
     try {
-      const { stdout } = await this.runCli('redis-cli', [...this.cliArgs(port), 'PING'], this.redisEnv(), 10_000);
-      if (!stdout.includes('PONG')) {
-        return { success: false, message: `Unexpected reply: ${stdout.trim().slice(0, 100)}` };
-      }
-      // Try to surface the server version for the UI
-      let version = '';
-      try {
-        const info = await this.runCli('redis-cli', [...this.cliArgs(port), 'INFO', 'server'], this.redisEnv(), 10_000);
-        const m = /redis_version:([^\r\n]+)/.exec(info.stdout);
-        if (m) version = m[1].trim();
-      } catch { /* version is optional */ }
-      return { success: true, version, message: 'Connection successful' };
-    } catch (e) {
-      return { success: false, message: e instanceof Error ? e.message : String(e) };
+      const host = this.config.sshEnabled ? '127.0.0.1' : this.config.host;
+      if (this.config.sslEnabled) relay = await TlsRelay.open(this.config, host, port);
+      const target = relay ? ['-s', relay.path] : ['-h', host, '-p', String(port)];
+      // redis-cli only sees the socket close: report why the TLS connection failed
+      const tlsFailure = () => relay?.error && new Error(`TLS connection to Redis failed: ${relay.error.message}`);
+      return await fn(async (args, timeoutMs) => {
+        let result: { stdout: string };
+        try {
+          result = await this.runCli('redis-cli', [...target, ...args], this.redisEnv(), timeoutMs);
+        } catch (err) {
+          throw tlsFailure() || err;
+        }
+        const failure = tlsFailure();
+        if (failure) throw failure;
+        return result;
+      });
     } finally {
+      relay?.close();
       tunnel?.close();
     }
   }
 
-  async backup(outputDir: string, options: BackupOptions = {}): Promise<BackupResult> {
-    const { tunnel, port } = await this.openTunnel();
+  async testConnection(): Promise<TestConnectionResult> {
     try {
+      return await this.withServer(async (cli) => {
+        const { stdout } = await cli(['PING'], 10_000);
+        if (!stdout.includes('PONG')) {
+          return { success: false, message: `Unexpected reply: ${stdout.trim().slice(0, 100)}` };
+        }
+        // Try to surface the server version for the UI
+        let version = '';
+        try {
+          const info = await cli(['INFO', 'server'], 10_000);
+          const m = /redis_version:([^\r\n]+)/.exec(info.stdout);
+          if (m) version = m[1].trim();
+        } catch { /* version is optional */ }
+        return { success: true, version, message: 'Connection successful' };
+      });
+    } catch (e) {
+      return { success: false, message: e instanceof Error ? e.message : String(e) };
+    }
+  }
+
+  async backup(outputDir: string, options: BackupOptions = {}): Promise<BackupResult> {
+    return this.withServer(async (cli) => {
       const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
       const { fileName, filePath } = buildBackupPath(outputDir, 'redis', this.config.database, timestamp, '.rdb');
       options.onOutputPath?.(filePath);
@@ -239,16 +262,12 @@ export class RedisEngine extends CliEngine {
 
       // redis-cli --rdb streams a BGSAVE snapshot to the given file
       const stopWatch = watchOutputSize(filePath, options.onBytes);
-      const { stderr } = await this.runCli('redis-cli', [...this.cliArgs(port), '--rdb', filePath], this.redisEnv())
-        .finally(stopWatch);
-      void stderr;
+      await cli(['--rdb', filePath]).finally(stopWatch);
       options.onProgress?.(95);
       const stats = statSync(filePath);
       options.onProgress?.(100);
       return { fileName, filePath, fileSize: stats.size };
-    } finally {
-      tunnel?.close();
-    }
+    });
   }
 
   async restore(_backupFilePath: string): Promise<void> {
@@ -262,15 +281,14 @@ export class RedisEngine extends CliEngine {
   }
   async ping(timeoutMs = 5000): Promise<{ up: boolean; latencyMs: number; error?: string }> {
     const started = Date.now();
-    const { tunnel, port } = await this.openTunnel();
     try {
-      const { stdout } = await this.runCli('redis-cli', [...this.cliArgs(port), 'PING'], this.redisEnv(), timeoutMs);
-      if (!stdout.includes('PONG')) throw new Error(`Unexpected reply: ${stdout.trim()}`);
-      return { up: true, latencyMs: Date.now() - started };
+      return await this.withServer(async (cli) => {
+        const { stdout } = await cli(['PING'], timeoutMs);
+        if (!stdout.includes('PONG')) throw new Error(`Unexpected reply: ${stdout.trim()}`);
+        return { up: true, latencyMs: Date.now() - started };
+      });
     } catch (e) {
       return { up: false, latencyMs: Date.now() - started, error: e instanceof Error ? e.message : String(e) };
-    } finally {
-      tunnel?.close();
     }
   }
 }

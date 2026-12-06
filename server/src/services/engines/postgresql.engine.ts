@@ -9,7 +9,36 @@ import { Pool, Client } from 'pg';
 import { TlsFiles, nodeTlsOptions, pgCliTls } from './tls';
 import { buildBackupPath } from './backup-path';
 import { watchOutputSize, countStreamBytes, watchProcessReads } from './output-watcher';
-import { cliEnv, psqlRestrictLine } from './cli-safety';
+import { cliEnv } from './cli-safety';
+import { runGuardedPsql } from './pg-guarded-psql';
+
+/** psql's error output for a failed restore, with what to do for the usual causes. */
+function restoreErrorMessage(stderr: string, code: number | null): string {
+  const text = stderr.trim() || `psql exit code ${code}`;
+  const hints: string[] = [];
+  const role = /role "([^"]+)" does not exist/.exec(text);
+  if (role) {
+    hints.push(`The backup's objects belong to role "${role[1]}", which does not exist on this server. ` +
+      'Create it first (CREATE ROLE), then restore again.');
+  }
+  if (/must be (?:a )?member of role|must be able to SET ROLE|must be owner of/.test(text)) {
+    hints.push('The objects in the backup belong to other roles: restore with a superuser, or with a login that is a member of those roles.');
+  }
+  if (/permission denied for schema/.test(text)) {
+    hints.push('Without superuser rights, the roles that own objects in a schema need CREATE on it before the restore ' +
+      '(the backup only grants it at its end): grant it on the target first, or restore with a superuser.');
+  }
+  if (/permission denied to create temporary tables/.test(text)) {
+    hints.push('The restore needs the TEMPORARY privilege on the target database.');
+  }
+  if (/already exists/.test(text)) {
+    hints.push('Plain SQL backups do not remove existing objects: restore into an empty database.');
+  }
+  if (/max_locks_per_transaction/.test(text)) {
+    hints.push('The restore runs in one transaction, which locks every table it creates: raise max_locks_per_transaction on the server.');
+  }
+  return `Restore failed, nothing was changed: ${text}${hints.length ? `\n${hints.join('\n')}` : ''}`;
+}
 
 export class PostgreSQLEngine extends BaseEngine {
   private quoteIdentifier(identifier: string): string {
@@ -190,61 +219,33 @@ export class PostgreSQLEngine extends BaseEngine {
       const isDirectory = (() => { try { return statSync(backupFilePath).isDirectory(); } catch { return false; } })();
       const usePgRestore = isCustomFormat || isTarFormat || isDirectory;
 
-      await new Promise<void>((resolve, reject) => {
-        let proc;
-
-        if (usePgRestore) {
-          const args = [
-            ...this.getBaseArgs(files),
-            '-d', dbName,
-            '--no-password',
-            '--clean',
-            '--if-exists',
-          ];
-          if (isDirectory) args.push('--jobs=4');
-          args.push(backupFilePath);
-
-          proc = spawn('pg_restore', args, { env: this.getEnv(files) });
-          // pg_restore reads the file itself: follow its read offset (a directory
-          // dump is read by several workers, so it has no single offset to follow)
-          if (!isDirectory) stopReads = watchProcessReads(proc.pid, backupFilePath, options.onBytes);
-        } else {
-          proc = spawn('psql', [
-            ...this.getBaseArgs(files),
-            '-d', dbName,
-            '--no-password',
-          ], { env: this.getEnv(files) });
-
-          const file = createReadStream(backupFilePath);
-          countStreamBytes(file, options.onBytes);
-          const fileStream = backupFilePath.endsWith('.gz') ? file.pipe(createGunzip()) : file;
-          file.on('error', reject);
-
-          // Prevent EPIPE crash: if psql exits early, handle the broken stdin pipe
-          proc.stdin.on('error', (err: NodeJS.ErrnoException) => {
-            if (err.code === 'EPIPE') {
-              reject(new Error(`pg_restore failed: ${error || 'psql exited early'}`));
-            } else {
-              reject(err);
+      // Every format is restored as a SQL script run by psql in one transaction, through
+      // PgRestoreGuard: code written by the backup's roles runs as those roles, not as
+      // this login, and any error leaves the database as it was (see pg-restore-guard.ts).
+      // Archive formats are turned into that script by pg_restore, which then needs no
+      // connection (a directory archive loses pg_restore's parallel jobs).
+      await runGuardedPsql({
+        conn: [...this.getBaseArgs(files), '-d', dbName, '--no-password'],
+        env: this.getEnv(files),
+        parts: [usePgRestore
+          ? {
+              program: { cmd: 'pg_restore', args: ['-f', '-', '--clean', '--if-exists', backupFilePath], env: cliEnv() },
+              failed: (stderr, code) => `pg_restore could not read the backup: ${stderr.trim() || `exit code ${code}`}`,
+              // pg_restore reads the file itself: follow its read offset (a directory
+              // dump is spread over several files, so it has no single offset to follow)
+              started: (child) => { if (!isDirectory) stopReads = watchProcessReads(child.pid, backupFilePath, options.onBytes); },
             }
-          });
-          fileStream.on('error', reject);
-          // Restricted mode first: psql then runs the dump's SQL but none of its backslash
-          // commands (\! shell, \o files, \c servers). Dumps from pg_dump 17.6+ carry their
-          // own \restrict / \unrestrict lines; psql reports those two as errors and goes on,
-          // which is why this restore must not use ON_ERROR_STOP.
-          const restrict = psqlRestrictLine('psql');
-          if (restrict) proc.stdin.write(restrict);
-          fileStream.pipe(proc.stdin);
-        }
-
-        let error = '';
-        proc.stderr.on('data', (d: Buffer) => error += d.toString());
-        proc.on('close', (code: number) => {
-          if (code === 0) resolve();
-          else reject(new Error(`pg_restore failed: ${error}`));
-        });
-        proc.on('error', reject);
+          : {
+              stream: () => {
+                const file = createReadStream(backupFilePath);
+                countStreamBytes(file, options.onBytes);
+                if (!backupFilePath.endsWith('.gz')) return file;
+                const gunzip = createGunzip();
+                file.on('error', (err) => gunzip.destroy(err));
+                return file.pipe(gunzip);
+              },
+            }],
+        failed: (stderr, code) => new Error(restoreErrorMessage(stderr, code)),
       });
     } finally {
       stopReads();

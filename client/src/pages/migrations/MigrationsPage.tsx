@@ -23,6 +23,7 @@ export default function MigrationsPage() {
   const [sourceId, setSourceId] = useState('')
   const [targetId, setTargetId] = useState('')
   const [batchSize, setBatchSize] = useState(500)
+  const [targetOwnsObjects, setTargetOwnsObjects] = useState(false)
   const [notes, setNotes] = useState('')
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null)
   const [verification, setVerification] = useState<MigrationVerificationResult | null>(null)
@@ -58,6 +59,7 @@ export default function MigrationsPage() {
         targetConnectionId: targetId,
         notes: notes || undefined,
         ...(usesRowBatching ? { batchSize: batchSize || 500 } : {}),
+        ...(pgToPg && targetOwnsObjects ? { targetOwnsObjects: true } : {}),
       }
 
       return migrationsApi.create(payload)
@@ -70,6 +72,7 @@ export default function MigrationsPage() {
       setTargetId('')
       setNotes('')
       setBatchSize(500)
+      setTargetOwnsObjects(false)
     },
     onError: (err: { response?: { data?: { message?: string } } }) =>
       toast.error(err?.response?.data?.message ?? 'Failed to start migration'),
@@ -98,6 +101,7 @@ export default function MigrationsPage() {
   const selectedSource = connections.find(c => c.id === sourceId)
   const selectedTarget = connections.find(c => c.id === targetId)
   const usesRowBatching = selectedSource?.type === 'POSTGRESQL' && (selectedTarget?.type === 'MYSQL' || selectedTarget?.type === 'MARIADB')
+  const pgToPg = selectedSource?.type === 'POSTGRESQL' && selectedTarget?.type === 'POSTGRESQL'
 
   return (
     <div className="space-y-6">
@@ -234,6 +238,26 @@ export default function MigrationsPage() {
                 : 'Ignored for this route. This migration uses stream mode (dump/restore or pgloader).'}
             </p>
           </div>
+
+          {pgToPg && (
+            <div className="flex items-start gap-2">
+              <input
+                type="checkbox"
+                id="targetOwnsObjectsChk"
+                className="rounded mt-0.5"
+                checked={targetOwnsObjects}
+                onChange={e => setTargetOwnsObjects(e.target.checked)}
+              />
+              <label htmlFor="targetOwnsObjectsChk" className="text-sm text-gray-700">
+                Give copied objects to the target login{' '}
+                <span className="text-gray-500">
+                  (by default, tables, functions and other objects keep their source owners, whose roles must exist on the
+                  target. With this on, no roles are needed, but code written by any source role, such as index
+                  expressions, constraints and functions, runs with the target login&apos;s rights. Only for sources you trust.)
+                </span>
+              </label>
+            </div>
+          )}
 
           <div>
             <label className="text-sm font-medium text-gray-700">Notes (optional)</label>

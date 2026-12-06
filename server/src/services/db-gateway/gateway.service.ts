@@ -239,7 +239,7 @@ async function openBackend(account: GatewayAccount): Promise<BackendTarget> {
     const live = await prisma.liveSync.findFirst({ where: { targetConnectionId: access.connection.id, enabled: true }, select: { id: true } });
     if (live) throw new AccessUnavailable('Write access is paused: the connection receives a live sync now');
   }
-  const config = toEngineConfig(access.connection);
+  const config = await toEngineConfig(access.connection);
   const password = decrypt(access.backendPassword);
   const tlsOptions = config.sslEnabled ? (nodeTlsOptions(config, 'pg') as tls.ConnectionOptions) : undefined;
   const extra = {

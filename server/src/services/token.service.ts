@@ -3,6 +3,7 @@ import crypto from 'crypto';
 import { randomUUID as uuidv4 } from 'crypto';
 import { prisma } from '../config/database';
 import { getKeyManager } from './crypto/key-manager';
+import { logger } from '../config/logger';
 
 /**
  * JWT secrets: explicit env vars (JWT_ACCESS_SECRET / JWT_REFRESH_SECRET) win.
@@ -11,6 +12,32 @@ import { getKeyManager } from './crypto/key-manager';
  * KMS mode the JWT signing material never touches the disk either.
  * Derived lazily so the KMS key can be unwrapped at boot before first use.
  */
+/** The JWT secrets shipped as examples in server/.env.example. */
+const EXAMPLE_JWT_SECRETS = new Set([
+  'your-super-secret-access-key-change-in-production',
+  'your-super-secret-refresh-key-change-in-production',
+]);
+
+/**
+ * At startup: a JWT secret copied from the example file lets anyone sign login
+ * tokens, so production refuses it (elsewhere it is a warning). A short one is
+ * a warning.
+ */
+export function checkJwtSecrets(): void {
+  for (const name of ['JWT_ACCESS_SECRET', 'JWT_REFRESH_SECRET']) {
+    const value = process.env[name];
+    if (!value) continue; // derived from the encryption key
+    if (EXAMPLE_JWT_SECRETS.has(value)) {
+      const message = `${name} is the example value from server/.env.example, so anyone can sign login tokens with it. ` +
+        'Generate one (openssl rand -hex 32), or remove the line to derive it from the encryption key.';
+      if (process.env.NODE_ENV === 'production') throw new Error(message);
+      logger.warn(`⚠️  ${message}`);
+    } else if (value.length < 32) {
+      logger.warn(`⚠️  ${name} is shorter than 32 characters: generate a longer one (openssl rand -hex 32).`);
+    }
+  }
+}
+
 function jwtSecret(kind: 'access' | 'refresh'): string {
   const env = kind === 'access' ? process.env.JWT_ACCESS_SECRET : process.env.JWT_REFRESH_SECRET;
   if (env) return env;
@@ -40,8 +67,10 @@ export function generateAccessToken(payload: TokenPayload): string {
 
 export function generateRefreshToken(payload: TokenPayload): string {
   // jwtid makes every token unique: two logins (or a login and a refresh) in the
-  // same second otherwise produced the same token and hit the unique index (HTTP 409)
-  return jwt.sign({ userId: payload.userId, email: payload.email }, jwtSecret('refresh'), {
+  // same second otherwise produced the same token and hit the unique index (HTTP 409).
+  // tokenVersion: refreshToken() rejects a token issued before the last
+  // revoke-all, password change or suspension, even if its row survived.
+  return jwt.sign({ userId: payload.userId, email: payload.email, tokenVersion: payload.tokenVersion ?? 0 }, jwtSecret('refresh'), {
     expiresIn: process.env.JWT_REFRESH_EXPIRES_IN || '7d',
     jwtid: uuidv4(),
     algorithm: JWT_ALG,

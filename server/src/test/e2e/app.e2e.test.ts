@@ -135,7 +135,8 @@ describe.skipIf(!APP_DB || !process.env.REDIS_HOST)('app: auth cookies, CSRF, to
 
   it('a token stored in plain text by an older version is hashed at startup and keeps working', async () => {
     const user = await prisma.user.findUniqueOrThrow({ where: { email } });
-    const legacy = generateRefreshToken({ userId: user.id, email });
+    // Stored the old way (plain text); signed with the current tokenVersion, which the previous test bumped
+    const legacy = generateRefreshToken({ userId: user.id, email, tokenVersion: user.tokenVersion });
     const expiresAt = new Date(Date.now() + 86_400_000);
     await prisma.refreshToken.create({ data: { id: randomUUID(), token: legacy, userId: user.id, expiresAt } });
 
