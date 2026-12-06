@@ -1,7 +1,7 @@
 import type * as mysql2 from 'mysql2/promise';
 import { ConnectionFactory, type MySQLConnectionResult } from '../engines/connection-factory';
 import type { ConnectionConfig } from '../engines/base.engine';
-import { compareMysqlSchema, applyMysqlSchema, type SchemaReport } from './mysql-schema';
+import { compareMysqlSchema, applyMysqlSchema, createTableStatement, type SchemaReport } from './mysql-schema';
 import { jsonCell, sameJson } from './json-exact';
 
 /**
@@ -914,8 +914,10 @@ export async function mysqlDataSync(
             report.reason = 'missing on the target; syncing creates it';
             throw Object.assign(new Error(report.reason), { done: true });
           }
+          // The schema step could not create it (or refused to): this is the source's text, so it
+          // goes through the same additive-only check before the target sees it
           const [ddl] = await ctlSrc.query<Record<string, string>>(`SHOW CREATE TABLE ${qid(table)}`);
-          await ctlDst.c.query(ddl['Create Table']);
+          await ctlDst.c.query(createTableStatement(table, ddl?.['Create Table']));
           // The target may have stored the name in lowercase
           dstTables = await tableNames(ctlDst.c);
           dstTable = matchTargetTable(table, dstTables);
