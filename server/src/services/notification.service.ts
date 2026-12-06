@@ -1,5 +1,4 @@
 import nodemailer from 'nodemailer';
-import crypto from 'crypto';
 import axios from 'axios';
 import { prisma } from '../config/database';
 import { logger } from '../config/logger';
@@ -59,17 +58,16 @@ interface SmtpSettings {
   smtpPass?: string | null;
   smtpSecure: boolean;
 }
-const transporterCache = new Map<string, { transporter: MailTransporter; fingerprint: string; createdAt: number }>();
+// `settings` is compared as is (the transporter holds the password in memory anyway)
+const transporterCache = new Map<string, { transporter: MailTransporter; settings: string; createdAt: number }>();
 const TRANSPORTER_TTL = 10 * 60 * 1000; // 10 minutes
 
 /** Exported for tests. */
 export function getTransporter(userId: string, settings: SmtpSettings): MailTransporter {
   const pass = settings.smtpUser && settings.smtpPass ? decrypt(settings.smtpPass) : '';
-  const fingerprint = crypto.createHash('sha256')
-    .update(JSON.stringify([settings.smtpHost, settings.smtpPort, settings.smtpSecure, settings.smtpUser ?? '', pass]))
-    .digest('hex');
+  const current = JSON.stringify([settings.smtpHost, settings.smtpPort, settings.smtpSecure, settings.smtpUser ?? '', pass]);
   const cached = transporterCache.get(userId);
-  if (cached && cached.fingerprint === fingerprint && Date.now() - cached.createdAt < TRANSPORTER_TTL) {
+  if (cached && cached.settings === current && Date.now() - cached.createdAt < TRANSPORTER_TTL) {
     return cached.transporter;
   }
   cached?.transporter.close();
@@ -83,7 +81,7 @@ export function getTransporter(userId: string, settings: SmtpSettings): MailTran
     auth: settings.smtpUser ? { user: settings.smtpUser, pass } : undefined,
   });
 
-  transporterCache.set(userId, { transporter, fingerprint, createdAt: Date.now() });
+  transporterCache.set(userId, { transporter, settings: current, createdAt: Date.now() });
   return transporter;
 }
 

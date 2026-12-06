@@ -83,6 +83,8 @@ export async function pgFingerprint(database: string): Promise<Record<string, st
     const { rows } = await c.query(
       `SELECT n.nspname AS s, c.relname AS t FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
         WHERE c.relkind = 'r' AND n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE 'pg_toast%'
+          -- not other sessions' temporary tables (a restore's psql may still be exiting)
+          AND c.relpersistence <> 't'
         ORDER BY 1, 2`,
     );
     const out: Record<string, string> = {};
