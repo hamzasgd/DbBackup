@@ -162,19 +162,25 @@ function pgAtLeast(v: { major: number; minor: number } | null, since: Record<num
  * added in that case.
  */
 export function psqlRestrictLine(psqlBin = 'psql', dumpBin?: string): string {
+  const key = psqlRestrictKey(psqlBin);
+  if (!key || (dumpBin && pgAtLeast(pgVersion(dumpBin), PG_RESTRICT_SINCE, 18))) return '';
+  return `\\restrict ${key}\n`;
+}
+
+/** A random key for `\restrict`, or null (with a one-time warning) when psql has no restricted mode. */
+export function psqlRestrictKey(psqlBin = 'psql'): string | null {
   const psql = pgVersion(psqlBin);
   if (!pgAtLeast(psql, PG_RESTRICT_SINCE, 18)) {
     warnOnce(`restrict:${psqlBin}`,
-      `${psqlBin} ${psql?.text ?? '(unknown version)'} has no \\restrict, so plain-SQL restores and PostgreSQL migrations ` +
-      `can run psql commands embedded in the SQL (for example \\! shell commands). ${PG_CLIENT_ADVICE}`);
-    return '';
+      `${psqlBin} ${psql?.text ?? '(unknown version)'} has no \\restrict, so PostgreSQL migrations can run psql ` +
+      `commands embedded in the SQL (for example \\! shell commands). ${PG_CLIENT_ADVICE}`);
+    return null;
   }
   if (!pgAtLeast(psql, PG_UNRESTRICT_FIXED_SINCE, 19)) {
     warnOnce(`unrestrict:${psqlBin}`,
       `${psqlBin} ${psql!.text} is affected by CVE-2026-18408 (\\unrestrict expands its argument), so \\restrict ` +
-      `only partly protects plain-SQL restores and PostgreSQL migrations. ${PG_CLIENT_ADVICE}`);
+      `only partly protects PostgreSQL migrations. ${PG_CLIENT_ADVICE}`);
   }
-  if (dumpBin && pgAtLeast(pgVersion(dumpBin), PG_RESTRICT_SINCE, 18)) return '';
   // Hex is alphanumeric, which is all \restrict accepts
-  return `\\restrict ${crypto.randomBytes(24).toString('hex')}\n`;
+  return crypto.randomBytes(24).toString('hex');
 }
