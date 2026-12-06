@@ -86,10 +86,9 @@ export async function createMigration(req: AuthRequest, res: Response, next: Nex
       },
     });
 
+    // Only ids and options: the worker decrypts the connections when it runs
     await addMigrationJob({
       migrationId: migration.id,
-      sourceConfig: decryptConn(srcConn),
-      targetConfig: decryptConn(dstConn),
       tables,
       batchSize: batchSize ?? 500,
       targetOwnsObjects: targetOwnsObjects === true,

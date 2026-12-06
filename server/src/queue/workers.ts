@@ -2,7 +2,7 @@ import { createBackupWorker, getBackupQueue } from './backup.queue';
 import { reconcileInterruptedBackups, reconcileInterruptedRestores, reconcileInterruptedDataSyncs } from '../services/backup-recovery.service';
 import { createDataSyncWorker, getDataSyncQueue } from './data-sync.queue';
 import { createScheduleWorker } from './schedule.queue';
-import { createMigrationWorker } from './migration.queue';
+import { createMigrationWorker, scrubMigrationJobCredentials } from './migration.queue';
 import { createSyncWorker } from './sync';
 import { createRetentionWorker, scheduleRetentionSweep } from './retention.queue';
 import { createRestoreWorker, getRestoreQueue } from './restore.queue';
@@ -59,6 +59,9 @@ export async function startWorkers(): Promise<void> {
   // Fail backups left RUNNING/PENDING by a stop or restart (at startup, then
   // periodically: BullMQ may only give up on a stalled job a little later)
   runBackupReconcile();
+  scrubMigrationJobCredentials()
+    .then((n) => { if (n > 0) logger.warn(`Removed connection credentials from ${n} migration job(s) queued by an earlier version`); })
+    .catch((err) => logger.warn('Could not check migration jobs for stored credentials:', err));
   backupReconcileTimer = setInterval(runBackupReconcile, BACKUP_RECONCILE_MS);
   backupReconcileTimer.unref?.();
 

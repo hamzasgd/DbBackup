@@ -2,9 +2,9 @@ version: "3.9"
 
 # ─── Production: the full app ──────────────────────────────────────────────
 # Usage:
-#   1. Generate secrets:  openssl rand -hex 32  (for both JWT keys + ENCRYPTION_KEY)
+#   1. Generate secrets:  openssl rand -hex 32  (for both JWT keys, ENCRYPTION_KEY and REDIS_PASSWORD)
 #   2. Create a .env file (see .env.example) with at minimum:
-#      JWT_ACCESS_SECRET, JWT_REFRESH_SECRET, and ENCRYPTION_KEY (or KMS_WRAPPED_MASTER_KEY)
+#      JWT_ACCESS_SECRET, JWT_REFRESH_SECRET, REDIS_PASSWORD and ENCRYPTION_KEY (or KMS_WRAPPED_MASTER_KEY)
 #   3. Run:  docker compose up -d
 #   4. Open: http://localhost:3001
 
@@ -27,6 +27,8 @@ services:
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
       DATABASE_URL: postgresql://dbbackup:${DB_PASSWORD:-dbbackup}@postgres:5432/dbbackup
       REDIS_HOST: redis
+      # The job queues live in Redis: it only accepts clients that know this password
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env (openssl rand -hex 32)}
       NODE_ENV: production
       CLIENT_URL: ${CLIENT_URL:-http://localhost:3001}
       # This stack publishes the app port directly (no proxy), so X-Forwarded-For
@@ -64,8 +66,11 @@ services:
     image: redis:7-alpine
     container_name: dbbackup-redis
     restart: unless-stopped
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env (openssl rand -hex 32)}"]
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env (openssl rand -hex 32)}
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
       interval: 5s
       timeout: 5s
       retries: 5

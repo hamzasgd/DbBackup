@@ -390,6 +390,10 @@ If a connection reads its SSH key from a file (`sshPrivateKeyPath`), set **`SSH_
 
 `docker-compose.yml` ships a default app-database password (`dbbackup`). Set `DB_PASSWORD` in your `.env` before `docker compose up` — don't run production on the default.
 
+### Redis password
+
+Redis holds the job queues. `docker-compose.yml` requires **`REDIS_PASSWORD`** in your `.env` (`openssl rand -hex 32`) and starts Redis with it. Without Docker, set `requirepass` in your Redis configuration and the same value as `REDIS_PASSWORD` in `server/.env`. Job data never holds connection credentials (workers read and decrypt them from the app database when they run), but an open Redis still lets anything that reaches it read and change the queues.
+
 ### Super admin
 
 A `role` column (`USER` / `ADMIN`) controls who manages the SaaS itself. The **earliest-created user is promoted automatically by a migration** (that's the owner — registration locks after them); optionally set **`ADMIN_EMAIL`** to promote (or hand the role to) a different account at startup — idempotent, audit-logged.

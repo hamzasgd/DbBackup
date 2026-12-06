@@ -13,6 +13,7 @@ const integrationTests = [
   'src/services/restore-progress.service.test.ts',
   'src/controllers/data-sync.controller.test.ts',
   'src/services/write-protection.test.ts',
+  'src/queue/migration.queue.test.ts',
   'src/controllers/connection-limit.test.ts',
   'src/controllers/retention-limit.test.ts',
   'src/services/sync/sync-engine.service.test.ts',
@@ -53,8 +54,9 @@ export default defineConfig({
           setupFiles: ['./src/test/setup.ts'],
           env: { DATABASE_URL: process.env.TEST_DATABASE_URL ?? '' },
           // Tests share one database and wipe it in beforeEach.
-          // sync-engine.service.test.ts also enqueues real BullMQ jobs, so it
-          // needs a reachable Redis (REDIS_HOST/REDIS_PORT, default :6379).
+          // sync-engine.service.test.ts and migration.queue.test.ts also use real
+          // BullMQ queues, so they need a reachable Redis (REDIS_HOST/REDIS_PORT,
+          // default :6379; REDIS_PASSWORD when it has one).
           fileParallelism: false,
         },
       },
