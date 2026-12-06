@@ -85,17 +85,30 @@ export function nodeTlsOptions(config: ConnectionConfig, driver: 'pg' | 'mysql2'
 /** Private temp directory for certificate files handed to CLI tools; remove it with cleanup(). */
 export class TlsFiles {
   private dir: string | null = null;
+  private written = new Map<string, string>();
 
+  /**
+   * The path of `name` holding `content`. One TlsFiles serves one connection:
+   * writing a name again with other content throws, as that would hand one
+   * connection's CA or client key to the other (the file names are fixed).
+   */
   write(name: string, content: string): string {
+    const text = content.endsWith('\n') ? content : `${content}\n`;
+    const before = this.written.get(name);
+    if (before !== undefined && before !== text) {
+      throw new Error(`TLS file ${name} is already in use for another connection`);
+    }
     if (!this.dir) this.dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dbbk-tls-'));
     const file = path.join(this.dir, name);
-    fs.writeFileSync(file, content.endsWith('\n') ? content : `${content}\n`, { mode: 0o600 });
+    fs.writeFileSync(file, text, { mode: 0o600 });
+    this.written.set(name, text);
     return file;
   }
 
   cleanup(): void {
     if (this.dir) fs.rmSync(this.dir, { recursive: true, force: true });
     this.dir = null;
+    this.written.clear();
   }
 }
 

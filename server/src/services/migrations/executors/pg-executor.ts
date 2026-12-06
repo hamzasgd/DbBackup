@@ -252,11 +252,13 @@ export async function migratePG2PG(
 ): Promise<{ rowsMigrated: number }> {
   const srcRef = await getEngineHostPort(src);
   const dstRef = await getEngineHostPort(dst);
-  const files = new TlsFiles();
+  // One set of TLS files per side: the names are fixed (ca.crt, client.key)
+  const srcFiles = new TlsFiles();
+  const dstFiles = new TlsFiles();
 
   try {
-    const source = pgSide(src, srcRef, files);
-    const target = pgSide(dst, dstRef, files);
+    const source = pgSide(src, srcRef, srcFiles);
+    const target = pgSide(dst, dstRef, dstFiles);
     const keepOwners = !opts.targetOwnsObjects;
 
     // ── which tables
@@ -350,7 +352,8 @@ export async function migratePG2PG(
     });
     return { rowsMigrated: -1 };
   } finally {
-    files.cleanup();
+    srcFiles.cleanup();
+    dstFiles.cleanup();
     if (srcRef.tunnel) srcRef.tunnel.close();
     if (dstRef.tunnel) dstRef.tunnel.close();
   }

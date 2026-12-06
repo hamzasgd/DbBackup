@@ -3,6 +3,7 @@ import fs from 'fs';
 import { engineFactory } from '../../services/engines/engine.factory';
 import type { ConnectionConfig } from '../../services/engines/base.engine';
 import { exportPostgres, exportMySQL } from '../../services/export.service';
+import { runMigration } from '../../services/migrations';
 import os from 'os';
 import { Redis } from 'ioredis';
 import { PG, MARIADB, REDIS_TLS, TLS_CA, TLS_WRONG_CA, uniq, tmpDir, engineConfig, pgCreateDb, pgDropDb, pgAdmin, myAdmin, CollectingResponse } from './helpers';
@@ -111,6 +112,21 @@ describe.skipIf(!ready)('TLS verification for backups and driver queries', () =>
           .rejects.toThrow(/subject name doesn't match|certificate|TLS|SSL/i);
       });
     }
+
+    it('migration: the source is checked with its own CA, not the target\'s', async () => {
+      const target = uniq('e2e_tls_my_mig');
+      await myAdmin((c) => c.query(`CREATE DATABASE \`${target}\``));
+      try {
+        const dst = engineConfig('MARIADB', MARIADB!, target, { host: 'localhost', sslEnabled: true, sslCa: TLS_CA });
+        // Both sides used one ca.crt before: the target's replaced the source's, so this dump went ahead
+        await expect(runMigration(my('MARIADB', 'localhost', { sslCa: TLS_WRONG_CA }), dst, {})).rejects.toThrow(/certificate|TLS|SSL/i);
+        await runMigration(my('MARIADB', 'localhost', { sslCa: TLS_CA }), dst, {});
+        const [rows] = await myAdmin((c) => c.query(`SELECT count(*) AS n FROM \`${target}\`.t`));
+        expect(Number((rows as Array<{ n: number }>)[0].n)).toBe(2);
+      } finally {
+        await myAdmin((c) => c.query(`DROP DATABASE IF EXISTS \`${target}\``));
+      }
+    });
 
     it('SSL on without a CA: encrypted but not verified', async () => {
       const cfg = my('MARIADB', '127.0.0.1', {});
