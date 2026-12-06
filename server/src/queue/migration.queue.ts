@@ -15,6 +15,7 @@ export interface MigrationJobData {
   targetConfig: ConnectionConfig;
   tables?: string[];
   batchSize?: number;
+  targetOwnsObjects?: boolean;
 }
 
 let migrationQueue: Queue<MigrationJobData>;
@@ -42,7 +43,7 @@ export function createMigrationWorker(): Worker<MigrationJobData> {
   const worker = new Worker<MigrationJobData>(
     MIGRATION_QUEUE_NAME,
     async (job: Job<MigrationJobData>) => {
-      const { migrationId, sourceConfig, targetConfig, tables, batchSize } = job.data;
+      const { migrationId, sourceConfig, targetConfig, tables, batchSize, targetOwnsObjects } = job.data;
 
       logger.info(`Migration worker picked job ${job.id} (migrationId=${migrationId})`);
 
@@ -58,6 +59,7 @@ export function createMigrationWorker(): Worker<MigrationJobData> {
         const result = await runMigration(sourceConfig, targetConfig, {
           tables,
           batchSize: batchSize ?? 500,
+          targetOwnsObjects: targetOwnsObjects === true,
           onProgress: async (info) => {
             const now = Date.now();
             const shouldPublish =

@@ -29,6 +29,11 @@ import { guardHelpersSql } from './pg-restore-guard.sql';
  * text that looks like COPY), it lexes the script the way psql does: quotes,
  * dollar quotes, comments, parentheses and BEGIN ... END in SQL-standard function
  * bodies. The text is handled as latin1 so bytes pass through unchanged.
+ *
+ * The script can come in several parts (one pg_dump output per section of a
+ * migration): write a `TrustedSql` between two parts to add SQL of this app's
+ * own there. It is passed through as is, after a check that the part before it
+ * ended with a complete statement.
  */
 
 type LexState = 'sql' | 'squote' | 'equote' | 'dquote' | 'dollar' | 'comment';
@@ -62,6 +67,11 @@ function preview(stmt: string): string {
   return s.length > 120 ? `${s.slice(0, 120)}...` : s;
 }
 
+/** SQL written by this app (not from a backup), to put between two parts of the script. */
+export class TrustedSql {
+  constructor(readonly sql: string) {}
+}
+
 export interface PgRestoreGuardOptions {
   /** Key for psql's \restrict, or null when the psql in use has no restricted mode. */
   restrictKey: string | null;
@@ -86,7 +96,8 @@ export class PgRestoreGuard extends Transform {
   private sawNewline = false;
 
   constructor(opts: PgRestoreGuardOptions) {
-    super();
+    // Object mode on the writable side, for TrustedSql; the script itself is written as Buffers
+    super({ writableObjectMode: true });
     this.key = opts.restrictKey;
     // psql runs SQL in restricted mode, but no backslash command (\! shell, \o files, \c servers) but ours
     this.push(Buffer.from(`${this.key ? `\\restrict ${this.key}\n` : ''}BEGIN;\n${guardHelpersSql(this.id)}\n`, 'latin1'));
@@ -97,9 +108,15 @@ export class PgRestoreGuard extends Transform {
     return `pg_temp.dbbk_${this.id}`;
   }
 
-  _transform(chunk: Buffer, _enc: BufferEncoding, cb: TransformCallback): void {
+  _transform(chunk: Buffer | string | TrustedSql, _enc: BufferEncoding, cb: TransformCallback): void {
     try {
-      const out = this.consume(this.rest + chunk.toString('latin1'));
+      if (chunk instanceof TrustedSql) {
+        const out = this.endPart('A part of the SQL script ends in the middle of a statement (it is incomplete)');
+        this.push(Buffer.concat([Buffer.from(out, 'latin1'), Buffer.from(chunk.sql, 'utf8')]));
+        return cb();
+      }
+      const text = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8').toString('latin1') : chunk.toString('latin1');
+      const out = this.consume(this.rest + text);
       if (out) this.push(Buffer.from(out, 'latin1'));
       cb();
     } catch (err) {
@@ -109,21 +126,25 @@ export class PgRestoreGuard extends Transform {
 
   _flush(cb: TransformCallback): void {
     try {
-      let out = this.consume(this.rest);
-      if (this.rest) {
-        if (this.inCopy) throw new Error('The backup ends inside the data of a table (the file is incomplete)');
-        out += this.sqlLine(this.rest);
-        this.rest = '';
-      }
-      if (this.inCopy) throw new Error('The backup ends inside the data of a table (the file is incomplete)');
-      if (this.st !== 'sql' || this.started) {
-        throw new Error('The backup ends in the middle of a statement (the file is incomplete)');
-      }
+      const out = this.endPart('The backup ends in the middle of a statement (the file is incomplete)');
       this.push(Buffer.from(`${out}SELECT ${this.helperPrefix}_check_temp();\n`, 'latin1'));
       cb();
     } catch (err) {
       cb(err as Error);
     }
+  }
+
+  /** At the end of a part of the script: handles a last line without a newline, then checks the part ended with a complete statement. */
+  private endPart(message: string): string {
+    let out = this.consume(this.rest);
+    if (this.rest) {
+      if (this.inCopy) throw new Error('The backup ends inside the data of a table (the file is incomplete)');
+      out += this.sqlLine(this.rest);
+      this.rest = '';
+    }
+    if (this.inCopy) throw new Error('The backup ends inside the data of a table (the file is incomplete)');
+    if (this.st !== 'sql' || this.started) throw new Error(message);
+    return out;
   }
 
   /** Handles every complete line of `text`; keeps the incomplete rest. */

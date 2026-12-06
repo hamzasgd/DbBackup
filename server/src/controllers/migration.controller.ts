@@ -55,7 +55,7 @@ export async function getMigration(req: AuthRequest, res: Response, next: NextFu
 
 export async function createMigration(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
   try {
-    const { sourceConnectionId, targetConnectionId, tables, batchSize, notes } = req.body;
+    const { sourceConnectionId, targetConnectionId, tables, batchSize, notes, targetOwnsObjects } = req.body;
 
     if (sourceConnectionId === targetConnectionId) {
       throw new AppError('Source and target connections must be different', 400);
@@ -92,6 +92,7 @@ export async function createMigration(req: AuthRequest, res: Response, next: Nex
       targetConfig: decryptConn(dstConn),
       tables,
       batchSize: batchSize ?? 500,
+      targetOwnsObjects: targetOwnsObjects === true,
     });
 
     await logAudit(req.user!.userId, 'CREATE', 'migration', { migrationId: migration.id, sourceConnectionId, targetConnectionId }, req.ip);

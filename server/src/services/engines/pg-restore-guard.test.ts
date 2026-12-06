@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { Readable } from 'stream';
-import { PgRestoreGuard } from './pg-restore-guard';
+import { PgRestoreGuard, TrustedSql } from './pg-restore-guard';
 
 /** Runs a script through the guard, in chunks of `chunk` bytes. Returns the output after the preamble, without the final check. */
 async function guard(script: string, opts: { key?: string | null; chunk?: number } = {}): Promise<{ out: string; checked: boolean; g: PgRestoreGuard }> {
@@ -141,5 +141,36 @@ describe('PgRestoreGuard', () => {
     const script = Buffer.concat([Buffer.from("COMMENT ON TABLE public.t IS '"), Buffer.from('héllo ☃ \u{1F600}'), Buffer.from("';\n")]).toString('latin1');
     const { out } = await guard(script, { chunk: 3 });
     expect(Buffer.from(out, 'latin1').toString('utf8').startsWith("COMMENT ON TABLE public.t IS 'héllo ☃ \u{1F600}';\n")).toBe(true);
+  });
+
+  it('passes SQL of the app through between parts that end with a complete statement', async () => {
+    const g = new PgRestoreGuard({ restrictKey: 'k3y' });
+    g.read();
+    const chunks: Buffer[] = [];
+    g.on('data', (b: Buffer) => chunks.push(b));
+    const done = new Promise((resolve, reject) => { g.on('end', resolve); g.on('error', reject); });
+    g.write(Buffer.from('\\restrict AbC\nSET a = 1;\nCOPY public.t (a) FROM stdin;\n1\n\\.\n\\unrestrict AbC\n'));
+    g.write(new TrustedSql("SELECT 'step two';\n"));
+    g.write(Buffer.from('SELECT 2;')); // no newline at the end of a part
+    g.write(new TrustedSql('SELECT 3;\n'));
+    g.end();
+    await done;
+    const out = Buffer.concat(chunks).toString('latin1');
+    expect(out).toMatch(new RegExp(`_done\\(\\);\nSELECT 'step two';\nSELECT 2;SELECT 3;\nSELECT ${g.helperPrefix.replace('.', '\\.')}_check_temp\\(\\);\n$`));
+    expect(out).not.toContain('AbC');
+  });
+
+  it.each([
+    ["SELECT 'open\n", /middle of a statement/],
+    ['SELECT 1\n', /middle of a statement/],
+    ['COPY public.t (a) FROM stdin;\n1\n', /inside the data/],
+  ])('refuses SQL of the app after a part that ends in %j', async (part, error) => {
+    const g = new PgRestoreGuard({ restrictKey: null });
+    g.read();
+    g.resume();
+    const failed = new Promise((_, reject) => g.on('error', reject));
+    g.write(Buffer.from(part as string));
+    g.write(new TrustedSql('SELECT 1;\n'));
+    await expect(failed).rejects.toThrow(error as RegExp);
   });
 });

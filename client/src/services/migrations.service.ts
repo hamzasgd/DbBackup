@@ -26,6 +26,8 @@ export interface CreateMigrationPayload {
   targetConnectionId: string
   tables?: string[]
   batchSize?: number
+  /** PostgreSQL to PostgreSQL: the target login owns the copied objects instead of their source owners */
+  targetOwnsObjects?: boolean
   notes?: string
 }
 

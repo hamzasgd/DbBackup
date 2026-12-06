@@ -1,10 +1,11 @@
+import crypto from 'crypto';
 import { Pool } from 'pg';
 import { ConnectionConfig } from '../../engines/base.engine';
 import { getEngineHostPort } from '../utils/engine-host';
 import { TableMeta, MigrationOptions } from '../types/migration.types';
 import { TlsFiles, nodeTlsOptions, pgCliTls } from '../../engines/tls';
-import { runPipe, type PipeSide } from '../utils/process-pipe';
-import { cliEnv, psqlRestrictLine } from '../../engines/cli-safety';
+import { cliEnv } from '../../engines/cli-safety';
+import { runGuardedPsql, type ScriptPart } from '../../engines/pg-guarded-psql';
 import { logger } from '../../../config/logger';
 
 /**
@@ -101,43 +102,148 @@ async function listUserTables(side: PgSide): Promise<QualifiedTable[]> {
   }
 }
 
+const quoteIdent = (v: string) => `"${v.replace(/"/g, '""')}"`;
+
 /** Exact-match pattern for pg_dump -t (double quotes disable pattern characters and keep case). */
 function tablePattern(t: QualifiedTable): string {
-  const q = (v: string) => `"${v.replace(/"/g, '""')}"`;
-  return `${q(t.schema)}.${q(t.name)}`;
-}
-
-/** SECURITY DEFINER functions and procedures outside system schemas and extensions: oid -> signature. */
-async function definerRoutines(pool: Pool): Promise<Map<string, string>> {
-  const { rows } = await pool.query(
-    `SELECT p.oid::text AS oid, p.oid::regprocedure::text AS sig
-       FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-      WHERE p.prosecdef
-        AND n.nspname NOT IN ('pg_catalog', 'information_schema')
-        AND NOT EXISTS (SELECT 1 FROM pg_depend d
-                         WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e')`,
-  );
-  return new Map(rows.map((r) => [r.oid as string, r.sig as string]));
+  return `${quoteIdent(t.schema)}.${quoteIdent(t.name)}`;
 }
 
 /**
- * Migrate PostgreSQL to PostgreSQL using piped pg_dump -> psql.
+ * Schemas of the tables to create that the target lacks: CREATE SCHEMA statements
+ * (pg_dump -t leaves them out). With `keepOwners`, each gets its source owner and
+ * USAGE / CREATE grants, which the roles owning objects in it need. The statements
+ * are built here from plain names: SQL text from the source server is never run.
+ */
+async function missingSchemasSql(source: PgSide, target: PgSide, schemas: string[], keepOwners: boolean): Promise<string> {
+  if (schemas.length === 0) return '';
+  const pool = target.pool();
+  let absent: string[];
+  try {
+    const { rows } = await pool.query('SELECT nspname FROM pg_catalog.pg_namespace WHERE nspname = ANY($1)', [schemas]);
+    const present = new Set(rows.map((r) => r.nspname as string));
+    absent = schemas.filter((s) => !present.has(s));
+  } finally {
+    await pool.end();
+  }
+  if (absent.length === 0) return '';
+  if (!keepOwners) return absent.map((s) => `CREATE SCHEMA ${quoteIdent(s)};\n`).join('');
+
+  const src = source.pool();
+  try {
+    const { rows } = await src.query(
+      `SELECT n.nspname AS schema, pg_catalog.pg_get_userbyid(n.nspowner) AS owner,
+              (SELECT COALESCE(pg_catalog.json_agg(pg_catalog.json_build_object(
+                        'grantee', CASE WHEN a.grantee = 0 THEN NULL ELSE pg_catalog.pg_get_userbyid(a.grantee) END,
+                        'privilege', a.privilege_type, 'grantable', a.is_grantable)), '[]')
+                 FROM pg_catalog.aclexplode(n.nspacl) a) AS grants
+         FROM pg_catalog.pg_namespace n WHERE n.nspname = ANY($1)`,
+      [absent],
+    );
+    return rows.map((r) => {
+      const schema = quoteIdent(r.schema as string);
+      const grants = (r.grants as { grantee: string | null; privilege: string; grantable: boolean }[])
+        .filter((g) => g.privilege === 'USAGE' || g.privilege === 'CREATE')
+        .map((g) => `GRANT ${g.privilege} ON SCHEMA ${schema} TO ${g.grantee === null ? 'PUBLIC' : quoteIdent(g.grantee)}` +
+          `${g.grantable ? ' WITH GRANT OPTION' : ''};\n`);
+      return `CREATE SCHEMA ${schema} AUTHORIZATION ${quoteIdent(r.owner as string)};\n${grants.join('')}`;
+    }).join('');
+  } finally {
+    await src.end();
+  }
+}
+
+/**
+ * With the target login owning the copied objects: copied SECURITY DEFINER routines
+ * lose PUBLIC EXECUTE (--no-privileges gives them the default PUBLIC EXECUTE), so other
+ * roles on the target cannot run them with the target login's rights. `before` notes
+ * the routines that exist before the copy; `after` revokes on the new ones and prints
+ * their signatures for the log.
+ */
+function definerSql(id: string, tag: string) {
+  const known = `pg_temp.dbbk_${id}_definers`;
+  const copied = `pg_temp.dbbk_${id}_copied`;
+  return {
+    before: `CREATE TEMP TABLE dbbk_${id}_definers AS SELECT p.oid FROM pg_catalog.pg_proc p WHERE p.prosecdef;\n`,
+    after: `SELECT pg_catalog.set_config('search_path', '', false);
+CREATE TEMP TABLE dbbk_${id}_copied AS
+  SELECT p.oid::pg_catalog.regprocedure::pg_catalog.text AS sig
+    FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid OPERATOR(pg_catalog.=) p.pronamespace
+   WHERE p.prosecdef
+     AND n.nspname OPERATOR(pg_catalog.<>) ALL (ARRAY['pg_catalog', 'information_schema']::pg_catalog.name[])
+     AND NOT EXISTS (SELECT 1 FROM ${known} k WHERE k.oid OPERATOR(pg_catalog.=) p.oid)
+     AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend d
+                      WHERE d.classid OPERATOR(pg_catalog.=) 'pg_catalog.pg_proc'::pg_catalog.regclass
+                        AND d.objid OPERATOR(pg_catalog.=) p.oid AND d.deptype OPERATOR(pg_catalog.=) 'e');
+DO $dbbk$
+DECLARE
+  v_sig pg_catalog.text;
+BEGIN
+  FOR v_sig IN SELECT c.sig FROM ${copied} c LOOP
+    -- regprocedure output with an empty search_path: qualified and quoted for SQL
+    EXECUTE 'REVOKE EXECUTE ON ROUTINE ' OPERATOR(pg_catalog.||) v_sig OPERATOR(pg_catalog.||) ' FROM PUBLIC';
+  END LOOP;
+END
+$dbbk$;
+SELECT '${tag} definer ' OPERATOR(pg_catalog.||) pg_catalog.encode(pg_catalog.convert_to(c.sig, 'UTF8'), 'hex') FROM ${copied} c;
+DROP TABLE ${known}, ${copied};
+`,
+  };
+}
+
+/** psql's error output for a failed migration, with what to do for the usual causes. */
+function migrationErrorText(stderr: string, code: number | null, keepOwners: boolean): string {
+  const text = stderr.trim() || `psql exit code ${code}`;
+  const optOut = 'or turn on "Give copied objects to the target login" for this migration';
+  const hints: string[] = [];
+  const role = /role "([^"]+)" does not exist/.exec(text);
+  if (role) {
+    hints.push(keepOwners
+      ? `The copied objects keep their source owners, and role "${role[1]}" does not exist on the target server. Create it there first, ${optOut}.`
+      : `Role "${role[1]}" does not exist on the target server: create it there first.`);
+  }
+  if (keepOwners && /must be (?:a )?member of role|must be able to SET ROLE|must be owner of/.test(text)) {
+    hints.push(`The copied objects keep their source owners: use a target login that is a superuser or a member of those roles, ${optOut}.`);
+  }
+  if (keepOwners && /permission denied for schema/.test(text)) {
+    hints.push('Without superuser rights, the roles that own the copied objects need CREATE on their schemas on the target ' +
+      `before the migration (the copy only grants it at the end of the schema): grant it there first, ${optOut}.`);
+  }
+  if (/permission denied to create temporary tables/.test(text)) {
+    hints.push('The migration needs the TEMPORARY privilege on the target database.');
+  }
+  if (/max_locks_per_transaction/.test(text)) {
+    hints.push('The migration runs in one transaction, which locks every table it creates: raise max_locks_per_transaction on the target server.');
+  }
+  return `${text}${hints.length ? `\n${hints.join('\n')}` : ''}`;
+}
+
+/**
+ * Migrate PostgreSQL to PostgreSQL: pg_dump on the source, psql on the target.
  *
- * Objects are created with the target credential (--no-owner), which is often far more
- * privileged than the source roles that wrote them (a superuser on a fresh server). So
- * the copy follows pg_restore's section order and never runs source code on its behalf:
+ * Everything runs in one psql session and one transaction (see runGuardedPsql), so a
+ * failed migration leaves the target as it was:
  *
  * 1. Pre-data: tables missing on the target are created first. An empty target gets
  *    the full source schema (types, sequences, functions); a target that already has
- *    some tables gets only the missing ones. Copied SECURITY DEFINER routines lose
- *    PUBLIC EXECUTE, so other target roles cannot call them as the target credential.
- * 2. Post-data (indexes, constraints, triggers) is checked in a transaction that is
- *    rolled back, so a missing dependency fails the migration before any row is copied.
- * 3. Data: a data-only dump of the selected tables (all when none selected). The copied
- *    triggers do not exist yet, so they do not fire on the copied rows. Existing rows on
- *    the target are not removed, so duplicate keys stop the migration with an error
- *    instead of mixing data.
- * 4. Post-data is applied.
+ *    some tables gets only the missing ones.
+ * 2. Data, as COPY. The copied triggers do not exist yet, so they do not fire on the
+ *    copied rows. Existing rows on the target are not removed, so duplicate keys stop
+ *    the migration with an error instead of mixing data.
+ * 3. Post-data: indexes, constraints and triggers.
+ *
+ * Ownership. By default the copied objects keep their source owners and privileges,
+ * like a restore: PostgreSQL runs index expressions, materialized views, constraint
+ * checks and SECURITY DEFINER functions as the owner, and PgRestoreGuard loads rows and
+ * adds CHECK constraints as the owner too, so code written by a source role runs as
+ * that role, never as the target login (often a superuser). The roles must exist on
+ * the target. With `targetOwnsObjects` the target login owns everything (pg_dump
+ * --no-owner --no-privileges): no roles are needed, but code written by any source
+ * role then runs with the target login's rights, during the migration and later.
+ * Only copied SECURITY DEFINER routines are held back then (no PUBLIC EXECUTE).
+ *
+ * The guard also refuses psql commands in pg_dump's output. The target still trusts
+ * the source server itself: the SQL pg_dump prints comes from it.
  */
 export async function migratePG2PG(
   src: ConnectionConfig,
@@ -151,16 +257,7 @@ export async function migratePG2PG(
   try {
     const source = pgSide(src, srcRef, files);
     const target = pgSide(dst, dstRef, files);
-    // The source server controls what pg_dump prints: psql runs it in restricted mode
-    // (no \! shell, \o files, \c servers). See psqlRestrictLine() for when the line is needed.
-    // A dry run applies everything in one transaction and rolls it back.
-    const psql = (dryRun = false): PipeSide => ({
-      cmd: 'psql',
-      args: [...target.conn, '-q', '-v', 'ON_ERROR_STOP=1'],
-      env: target.env,
-      stdinPrefix: psqlRestrictLine('psql', 'pg_dump') + (dryRun ? 'BEGIN;\n' : ''),
-      stdinSuffix: dryRun ? '\nROLLBACK;\n' : undefined,
-    });
+    const keepOwners = !opts.targetOwnsObjects;
 
     // ── which tables
     const sourceTables = await listUserTables(source);
@@ -172,92 +269,78 @@ export async function migratePG2PG(
     }
     const selectArgs = opts.tables?.length ? wanted.flatMap((t) => ['-t', tablePattern(t)]) : [];
 
-    // ── schema: pre-data now, post-data (indexes, constraints, triggers) after the rows
     const targetTables = await listUserTables(target);
     const existing = new Set(targetTables.map((t) => `${t.schema}.${t.name}`));
     const missing = wanted.filter((t) => !existing.has(`${t.schema}.${t.name}`));
     // Empty target: the whole schema, including types, functions and sequences.
     // Partly populated target: only the missing tables.
     const fullCopy = targetTables.length === 0 && !opts.tables?.length;
-    const objectDump = (section: 'pre-data' | 'post-data'): PipeSide => ({
-      cmd: 'pg_dump',
-      args: [
-        ...source.conn, `--section=${section}`, '--no-owner', '--no-privileges',
-        ...(fullCopy ? [] : missing.flatMap((t) => ['-t', tablePattern(t)])),
-      ],
-      env: source.env,
+    const ownership = keepOwners ? [] : ['--no-owner', '--no-privileges'];
+    const objectArgs = fullCopy ? [] : missing.flatMap((t) => ['-t', tablePattern(t)]);
+
+    // Lines psql prints for this migration (other query results are ignored)
+    const id = crypto.randomBytes(8).toString('hex');
+    const tag = `dbbk-${id}`;
+    let step = '';
+    const definers: string[] = [];
+    const progress = (name: string, value: number, currentTable: string): ScriptPart => ({
+      sql: `SELECT '${tag} step ${name}';\n`,
+      onStart: () => opts.onProgress?.({ currentTable, tablesCompleted: 0, tableCount: wanted.length, rowsMigrated: 0, progress: value }),
+    });
+    const dump = (label: string, args: string[]): ScriptPart => ({
+      program: { cmd: 'pg_dump', args: [...source.conn, ...args], env: source.env },
+      failed: (stderr, code) => `${label}: pg_dump failed: ${stderr.trim() || `exit code ${code}`}`,
     });
 
+    const parts: ScriptPart[] = [];
     if (missing.length > 0) {
-      opts.onProgress?.({
-        currentTable: `Creating ${missing.length} missing table(s) on the target...`,
-        tablesCompleted: 0, tableCount: wanted.length, rowsMigrated: 0, progress: 10,
-      });
-      if (fullCopy) {
-        const pool = target.pool();
-        try {
-          const before = await definerRoutines(pool);
-          await runPipe(objectDump('pre-data'), psql(), 'Schema copy');
-          // --no-privileges leaves copied functions with the default PUBLIC EXECUTE, and
-          // --no-owner makes the target credential their owner: any role on the target could
-          // then run a copied SECURITY DEFINER routine with that credential's rights.
-          const copied = [...(await definerRoutines(pool))].filter(([oid]) => !before.has(oid)).map(([, sig]) => sig);
-          // sig is regprocedure output, which PostgreSQL quotes for use in SQL
-          for (const sig of copied) await pool.query(`REVOKE EXECUTE ON ROUTINE ${sig} FROM PUBLIC`);
-          if (copied.length > 0) {
-            logger.warn(
-              `PostgreSQL migration: ${copied.length} SECURITY DEFINER routine(s) were copied without PUBLIC EXECUTE; ` +
-              `grant EXECUTE to the roles that need them: ${copied.join(', ')}`,
-            );
-          }
-        } finally {
-          await pool.end();
-        }
-        await runPipe(objectDump('post-data'), psql(true), 'Schema check');
-      } else {
-        // Schemas first; pg_dump -t omits CREATE SCHEMA
-        const schemas = [...new Set(missing.map((t) => t.schema))];
-        const pool = target.pool();
-        try {
-          for (const schema of schemas) await pool.query(`CREATE SCHEMA IF NOT EXISTS "${schema.replace(/"/g, '""')}"`);
-        } finally {
-          await pool.end();
-        }
-        try {
-          await runPipe(objectDump('pre-data'), psql(), 'Schema copy');
-          await runPipe(objectDump('post-data'), psql(true), 'Schema check');
-        } catch (err) {
+      const schemas = fullCopy ? '' : await missingSchemasSql(source, target, [...new Set(missing.map((t) => t.schema))], keepOwners);
+      const definer = definerSql(id, tag);
+      parts.push({ sql: `SET client_encoding = 'UTF8';\n${schemas}${keepOwners ? '' : definer.before}` });
+      parts.push(progress('schema', 10, `Creating ${missing.length} missing table(s) on the target...`));
+      // Large objects come with the data (a data-only dump creates them too)
+      parts.push(dump('Schema copy', ['--section=pre-data', '-B', ...ownership, ...objectArgs]));
+      if (!keepOwners) parts.push({ sql: definer.after });
+    }
+    parts.push(progress('data', 30, 'Copying data (pg_dump pipe)...'));
+    parts.push(dump('Data copy', ['--data-only', ...ownership, ...selectArgs]));
+    if (missing.length > 0) {
+      parts.push(progress('post-data', 90, 'Creating indexes, constraints and triggers...'));
+      parts.push(dump('Indexes, constraints and triggers', ['--section=post-data', ...ownership, ...objectArgs]));
+    }
+
+    await runGuardedPsql({
+      conn: target.conn,
+      env: target.env,
+      parts,
+      onLine: (line) => {
+        if (!line.startsWith(`${tag} `)) return;
+        const [kind, value = ''] = line.slice(tag.length + 1).split(' ');
+        if (kind === 'step') step = value;
+        else if (kind === 'definer') definers.push(Buffer.from(value, 'hex').toString('utf8'));
+      },
+      failed: (stderr, code) => {
+        const text = migrationErrorText(stderr, code, keepOwners);
+        if (!fullCopy && (step === 'schema' || step === 'post-data')) {
           // pg_dump -t copies tables, their indexes, constraints and triggers, but not the
           // types or functions they use; those must already exist on the target.
-          throw new Error(
-            `Could not create the missing tables (${missing.map((t) => `${t.schema}.${t.name}`).join(', ')}) on the target: ` +
-            `${err instanceof Error ? err.message : String(err)}. ` +
+          return new Error(
+            `Could not create the missing tables (${missing.map((t) => `${t.schema}.${t.name}`).join(', ')}) on the target, ` +
+            `nothing was changed: ${text}\n` +
             'Types, functions and other objects these tables use are only copied when the target database is empty. ' +
             'Migrate into an empty database, or create those objects on the target first.',
           );
         }
-      }
-    }
-
-    // ── data
-    opts.onProgress?.({
-      currentTable: 'Copying data (pg_dump pipe)...',
-      tablesCompleted: 0, tableCount: wanted.length, rowsMigrated: 0, progress: 30,
+        return new Error(`Migration failed, nothing was changed on the target: ${text}`);
+      },
     });
-    await runPipe(
-      { cmd: 'pg_dump', args: [...source.conn, '--data-only', '--no-owner', '--rows-per-insert=1000', ...selectArgs], env: source.env },
-      psql(),
-      'Data copy',
-    );
 
-    if (missing.length > 0) {
-      opts.onProgress?.({
-        currentTable: 'Creating indexes, constraints and triggers...',
-        tablesCompleted: 0, tableCount: wanted.length, rowsMigrated: 0, progress: 90,
-      });
-      await runPipe(objectDump('post-data'), psql(), 'Indexes, constraints and triggers');
+    if (definers.length > 0) {
+      logger.warn(
+        `PostgreSQL migration: ${definers.length} SECURITY DEFINER routine(s) were copied without PUBLIC EXECUTE; ` +
+        `grant EXECUTE to the roles that need them: ${definers.join(', ')}`,
+      );
     }
-
     opts.onProgress?.({
       currentTable: 'Finished',
       tablesCompleted: wanted.length,

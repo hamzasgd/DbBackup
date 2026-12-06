@@ -128,12 +128,12 @@ describe.skipIf(!PG)('PostgreSQL restore: code in the backup', () => {
   const DECOY = ';\nCOPY public.checked (id) FROM stdin;\n7\n\\.\nCREATE ROLE planted SUPERUSER;\n';
 
   beforeAll(async () => {
-    await pgAdmin('postgres', (c) => c.query(`CREATE ROLE "${owner}"`));
+    await pgAdmin('postgres', (c) => c.query(`CREATE ROLE "${owner}" LOGIN PASSWORD 'pw'`));
     await pgCreateDb(source);
     cfg = engineConfig('POSTGRESQL', PG!, source);
+    await pgAdmin(source, (c) => c.query(`GRANT CREATE ON SCHEMA public TO "${owner}"`));
+    // Logged in as the owner (with SET ROLE, the functions would get out of it while the fixture is made)
     await pgAdmin(source, (c) => c.query(`
-      GRANT CREATE ON SCHEMA public TO "${owner}";
-      SET ROLE "${owner}";
       CREATE TABLE public.ran_as (what text, who text, superuser boolean);
       CREATE FUNCTION public.probe(what text) RETURNS boolean LANGUAGE plpgsql AS $$
         BEGIN
@@ -159,10 +159,7 @@ describe.skipIf(!PG)('PostgreSQL restore: code in the backup', () => {
       INSERT INTO public.looped VALUES (1);
       ALTER TABLE public.looped ADD CONSTRAINT looped_check CHECK (public.looped_ok(looped));
       CREATE FUNCTION public.decoy() RETURNS text LANGUAGE plpgsql AS $f$ BEGIN RETURN '${DECOY}'; END $f$;
-      TRUNCATE public.ran_as;
-      RESET ROLE;`));
-    // Creating the fixture as the owner with SET ROLE let the functions out
-    await pgAdmin('postgres', (c) => c.query(`DROP ROLE IF EXISTS ${planted}`));
+      TRUNCATE public.ran_as;`), { user: owner, password: 'pw' });
   });
   afterAll(async () => {
     await pgDropDb(source);
@@ -270,6 +267,27 @@ describe.skipIf(!PG)('PostgreSQL restore: code in the backup', () => {
       await pgDropDb(db);
     }
   });
+
+  it('a backup that makes psql print a lot (thousands of large objects) restores', async () => {
+    // psql prints a line for each large-object call: unread, its output would fill the pipe and stop it
+    const db = uniq('e2e_rst_many_src');
+    await pgCreateDb(db);
+    const engine = engineFactory(engineConfig('POSTGRESQL', PG!, db));
+    const target = uniq('e2e_rst_dst');
+    await pgCreateDb(target);
+    try {
+      await pgAdmin(db, (c) => c.query(`CREATE TABLE public.docs (id int, blob oid);
+        INSERT INTO public.docs SELECT g, lo_from_bytea(0, convert_to('doc ' || g, 'UTF8')) FROM generate_series(1, 3000) g;`));
+      const { filePath } = await engine.backup(out, { format: 'PLAIN_SQL' });
+      await engine.restore(filePath, target);
+      const n = await pgAdmin(target, async (c) =>
+        (await c.query("SELECT count(*)::int AS n FROM docs WHERE convert_from(lo_get(blob), 'UTF8') = 'doc ' || id")).rows[0].n);
+      expect(n).toBe(3000);
+    } finally {
+      await pgDropDb(db);
+      await pgDropDb(target);
+    }
+  }, 60_000);
 
   it('a role missing on the target fails the restore and changes nothing', async () => {
     const gone = uniq('e2e_rst_gone');

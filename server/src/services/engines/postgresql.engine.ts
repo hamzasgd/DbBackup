@@ -1,6 +1,5 @@
-import { spawn, type ChildProcess } from 'child_process';
+import { spawn } from 'child_process';
 import { statSync, createReadStream, mkdirSync } from 'fs';
-import type { Readable } from 'stream';
 import { createGunzip } from 'zlib';
 import path from 'path';
 import { BaseEngine, BackupResult, BackupOptions, RestoreOptions, TestConnectionResult, DbInfo, TableInfo, ColumnInfo } from './base.engine';
@@ -10,8 +9,8 @@ import { Pool, Client } from 'pg';
 import { TlsFiles, nodeTlsOptions, pgCliTls } from './tls';
 import { buildBackupPath } from './backup-path';
 import { watchOutputSize, countStreamBytes, watchProcessReads } from './output-watcher';
-import { cliEnv, psqlRestrictKey } from './cli-safety';
-import { PgRestoreGuard } from './pg-restore-guard';
+import { cliEnv } from './cli-safety';
+import { runGuardedPsql } from './pg-guarded-psql';
 
 /** psql's error output for a failed restore, with what to do for the usual causes. */
 function restoreErrorMessage(stderr: string, code: number | null): string {
@@ -225,82 +224,28 @@ export class PostgreSQLEngine extends BaseEngine {
       // this login, and any error leaves the database as it was (see pg-restore-guard.ts).
       // Archive formats are turned into that script by pg_restore, which then needs no
       // connection (a directory archive loses pg_restore's parallel jobs).
-      await new Promise<void>((resolve, reject) => {
-        const psql = spawn('psql', [
-          ...this.getBaseArgs(files),
-          '-d', dbName,
-          '--no-password', '-X', '-q', '-v', 'ON_ERROR_STOP=1', '-f', '-',
-        ], { env: this.getEnv(files) });
-        const guard = new PgRestoreGuard({ restrictKey: psqlRestrictKey('psql') });
-
-        let producer: ChildProcess | null = null;
-        let source: Readable;
-        let producerError = '';
-        let producerDone = !usePgRestore;
-        if (usePgRestore) {
-          producer = spawn('pg_restore', ['-f', '-', '--clean', '--if-exists', backupFilePath], { env: cliEnv() });
-          producer.stderr!.on('data', (d: Buffer) => { producerError += d.toString(); });
-          // pg_restore reads the file itself: follow its read offset (a directory
-          // dump is spread over several files, so it has no single offset to follow)
-          if (!isDirectory) stopReads = watchProcessReads(producer.pid, backupFilePath, options.onBytes);
-          source = producer.stdout!;
-        } else {
-          const file = createReadStream(backupFilePath);
-          countStreamBytes(file, options.onBytes);
-          if (backupFilePath.endsWith('.gz')) {
-            file.on('error', (err) => fail(err));
-            source = file.pipe(createGunzip());
-          } else {
-            source = file;
-          }
-        }
-
-        let psqlError = '';
-        let settled = false;
-        let committed = false;
-        let scriptDone = false;
-        const fail = (err: Error) => {
-          if (settled) return;
-          settled = true;
-          // psql must not see the end of its input: it would commit what it ran so far
-          psql.kill('SIGKILL');
-          producer?.kill('SIGKILL');
-          source.destroy();
-          guard.destroy();
-          reject(err);
-        };
-        // COMMIT only once the whole backup went through
-        const commitIfDone = () => {
-          if (settled || committed || !scriptDone || !producerDone) return;
-          committed = true;
-          psql.stdin.end('COMMIT;\n');
-        };
-
-        psql.stderr.on('data', (d: Buffer) => { psqlError += d.toString(); });
-        psql.stdin.on('error', () => undefined); // psql died early: reported by its exit code
-        psql.on('error', fail);
-        psql.on('close', (code: number | null) => {
-          if (settled) return;
-          if (code === 0 && committed) {
-            settled = true;
-            resolve();
-          } else {
-            fail(new Error(restoreErrorMessage(psqlError, code)));
-          }
-        });
-        if (producer) {
-          producer.on('error', fail);
-          producer.on('close', (code: number | null) => {
-            if (code !== 0) return fail(new Error(`pg_restore could not read the backup: ${producerError.trim() || `exit code ${code}`}`));
-            producerDone = true;
-            commitIfDone();
-          });
-        }
-        source.on('error', fail);
-        guard.on('error', fail);
-        guard.on('end', () => { scriptDone = true; commitIfDone(); });
-        source.pipe(guard);
-        guard.pipe(psql.stdin, { end: false });
+      await runGuardedPsql({
+        conn: [...this.getBaseArgs(files), '-d', dbName, '--no-password'],
+        env: this.getEnv(files),
+        parts: [usePgRestore
+          ? {
+              program: { cmd: 'pg_restore', args: ['-f', '-', '--clean', '--if-exists', backupFilePath], env: cliEnv() },
+              failed: (stderr, code) => `pg_restore could not read the backup: ${stderr.trim() || `exit code ${code}`}`,
+              // pg_restore reads the file itself: follow its read offset (a directory
+              // dump is spread over several files, so it has no single offset to follow)
+              started: (child) => { if (!isDirectory) stopReads = watchProcessReads(child.pid, backupFilePath, options.onBytes); },
+            }
+          : {
+              stream: () => {
+                const file = createReadStream(backupFilePath);
+                countStreamBytes(file, options.onBytes);
+                if (!backupFilePath.endsWith('.gz')) return file;
+                const gunzip = createGunzip();
+                file.on('error', (err) => gunzip.destroy(err));
+                return file.pipe(gunzip);
+              },
+            }],
+        failed: (stderr, code) => new Error(restoreErrorMessage(stderr, code)),
       });
     } finally {
       stopReads();

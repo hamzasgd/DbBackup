@@ -50,10 +50,11 @@ export function engineConfig(
 
 // ── Postgres admin helpers
 
-export async function pgAdmin<T>(database: string, fn: (c: PgClient) => Promise<T>): Promise<T> {
+/** Runs `fn` with a client connected to `database`, as the E2E_POSTGRES_URL user or as `login`. */
+export async function pgAdmin<T>(database: string, fn: (c: PgClient) => Promise<T>, login?: { user: string; password: string }): Promise<T> {
   const c = new PgClient({
-    host: PG!.hostname, port: Number(PG!.port), user: decodeURIComponent(PG!.username),
-    password: decodeURIComponent(PG!.password), database,
+    host: PG!.hostname, port: Number(PG!.port), user: login?.user ?? decodeURIComponent(PG!.username),
+    password: login?.password ?? decodeURIComponent(PG!.password), database,
   });
   await c.connect();
   try {
