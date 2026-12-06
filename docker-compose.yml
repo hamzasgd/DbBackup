@@ -4,7 +4,8 @@ version: "3.9"
 # Usage:
 #   1. Generate secrets:  openssl rand -hex 32  (for both JWT keys, ENCRYPTION_KEY and REDIS_PASSWORD)
 #   2. Create a .env file (see .env.example) with at minimum:
-#      JWT_ACCESS_SECRET, JWT_REFRESH_SECRET, REDIS_PASSWORD and ENCRYPTION_KEY (or KMS_WRAPPED_MASTER_KEY)
+#      JWT_ACCESS_SECRET, JWT_REFRESH_SECRET, REDIS_PASSWORD and ENCRYPTION_KEY (or KMS_WRAPPED_MASTER_KEY),
+#      each generated for this install: never a value copied from an example
 #   3. Run:  docker compose up -d
 #   4. Open: http://localhost:3001
 
@@ -18,8 +19,13 @@ services:
     environment:
       JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?Set in .env}
       JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?Set in .env}
-      # Required unless KMS_WRAPPED_MASTER_KEY is set (startup fails if neither is).
+      # This (or ENCRYPTION_KEY_PRIMARY) is required unless KMS_WRAPPED_MASTER_KEY is set.
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:-}
+      # Key rotation (README: "Rotating the encryption key"): the new key, and earlier
+      # ones kept only to read what they encrypted until `npm run reencrypt` has run
+      ENCRYPTION_KEY_PRIMARY: ${ENCRYPTION_KEY_PRIMARY:-}
+      ENCRYPTION_KEY_V1: ${ENCRYPTION_KEY_V1:-}
+      ENCRYPTION_KEY_V2: ${ENCRYPTION_KEY_V2:-}
       KMS_WRAPPED_MASTER_KEY: ${KMS_WRAPPED_MASTER_KEY:-}
       AWS_KMS_KEY_ID: ${AWS_KMS_KEY_ID:-}
       AWS_REGION: ${AWS_REGION:-us-east-1}

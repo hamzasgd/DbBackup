@@ -7,7 +7,7 @@ import { prisma } from './config/database';
 import { initCrypto } from './services/crypto.service';
 import fs from 'fs';
 import path from 'path';
-import { upgradeLegacyRefreshTokens } from './services/token.service';
+import { upgradeLegacyRefreshTokens, checkJwtSecrets } from './services/token.service';
 import { markWorkersStarted } from './services/health.service';
 
 /** Loud warnings for common environment-file exposure mistakes. */
@@ -93,6 +93,7 @@ async function bootstrap() {
     refuseExtraInstances();
     auditEnvFileSecurity();
     await initCrypto();
+    checkJwtSecrets();
     ensureStorageDir(getStoragePath());
     await cleanupOrphanedDrills();
     const upgraded = await upgradeLegacyRefreshTokens();

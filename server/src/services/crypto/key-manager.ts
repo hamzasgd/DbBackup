@@ -23,9 +23,31 @@ interface EncryptedValue {
   data: string;
 }
 
+/** Key values shipped in server/.env.example (current and earlier versions of it). */
+const PUBLISHED_KEYS = new Set(['00'.repeat(32), '01'.repeat(32), '02'.repeat(32)]);
+
+/** A key published in this repository, or with so few distinct bytes that it can't be random. */
+export function isWeakKey(key: Buffer): boolean {
+  return PUBLISHED_KEYS.has(key.toString('hex')) || new Set(key).size < 8;
+}
+
+/** The environment variable a key version is loaded from. */
+function keyEnvName(id: string): string {
+  if (id === 'primary') return 'ENCRYPTION_KEY_PRIMARY';
+  if (id === 'legacy') return 'ENCRYPTION_KEY';
+  if (id === 'kms') return 'KMS_WRAPPED_MASTER_KEY';
+  return `ENCRYPTION_KEY_${id.toUpperCase()}`;
+}
+
 /**
  * Key Manager with support for key rotation.
  * Supports multiple active keys with version prefixes for migrations.
+ *
+ * A ciphertext names the key version (slot) that wrote it, not the key itself, so
+ * when a slot gets a new key (ENCRYPTION_KEY_PRIMARY replaced), values written
+ * with its earlier key are still decrypted: the old value is kept in another slot
+ * (ENCRYPTION_KEY_V1, ...) and tried when the named key does not fit. reencrypt()
+ * and `npm run reencrypt` move stored values to the primary key.
  */
 export class KeyManager {
   private keys: Map<string, KeyVersion> = new Map();
@@ -67,8 +89,9 @@ export class KeyManager {
       this.awaitingKmsUnwrap = true;
       logger.info(`KeyManager awaiting KMS-wrapped master key unwrap (${this.keys.size} env key(s) loaded decrypt-only)`);
       if (this.keys.size > 0) {
-        logger.warn('⚠️  KMS_WRAPPED_MASTER_KEY is set but plaintext ENCRYPTION_KEY* values are still configured — they can still decrypt older rows. Re-encrypt under KMS and remove them to make the kill switch effective.');
+        logger.warn('⚠️  KMS_WRAPPED_MASTER_KEY is set but plaintext ENCRYPTION_KEY* values are still configured — they can still decrypt older rows. Re-encrypt under KMS (npm run reencrypt in server/) and remove them to make the kill switch effective.');
       }
+      this.checkWeakKeys();
       return;
     }
 
@@ -77,7 +100,35 @@ export class KeyManager {
     }
 
     this.primaryKeyId = this.keys.has('primary') ? 'primary' : (this.keys.keys().next().value ?? 'legacy');
+    this.checkWeakKeys();
     logger.info(`KeyManager initialized with ${this.keys.size} key(s), primary: ${this.primaryKeyId}`);
+  }
+
+  /**
+   * The key that encrypts new values must be the operator's own: in production a
+   * published or non-random one stops the start. Such a key may stay as a
+   * decrypt-only key while stored values are moved off it.
+   */
+  private checkWeakKeys(): void {
+    for (const k of this.keys.values()) {
+      if (!isWeakKey(k.key)) continue;
+      const name = keyEnvName(k.id);
+      if (k.id !== this.primaryKeyId) {
+        logger.warn(`⚠️  ${name} is the example value from server/.env.example (or not random): values still encrypted with it ` +
+          'can be read by anyone with a copy of the app database. Run `npm run reencrypt` in server/, then remove it.');
+        continue;
+      }
+      // Where the current value goes so it can still read what it encrypted
+      const keep = k.id === 'primary'
+        ? `move the current value to ENCRYPTION_KEY_V${[...this.keys.keys()].filter((id) => /^v\d+$/.test(id)).length + 1}`
+        : `leave ${name} as it is (it then only decrypts)`;
+      const message = `${name} encrypts the stored credentials but is the example value from server/.env.example (or not random), ` +
+        'so anyone with a copy of the app database can decrypt every stored password and key. Generate a key (openssl rand -hex 32), ' +
+        `set it as ENCRYPTION_KEY_PRIMARY and ${keep}; start the app and run \`npm run reencrypt\` in server/; then remove the old key ` +
+        'and change the stored passwords. See "Rotating the encryption key" in the README.';
+      if (process.env.NODE_ENV === 'production') throw new Error(message);
+      logger.warn(`⚠️  ${message}`);
+    }
   }
 
   /**
@@ -160,16 +211,62 @@ export class KeyManager {
 
     if (!data) {
       // No version prefix - treat as legacy (unversioned) format
-      return this.decryptLegacy(ciphertext);
+      return this.withFallback('legacy', (key) => this.decryptLegacy(ciphertext, key));
     }
+    return this.withFallback(version, (key) => this.decryptWithKey(data, key));
+  }
 
-    const keyVersion = this.keys.get(version);
-    if (!keyVersion) {
-      // Do not echo the value: it is taken from the ciphertext being decrypted
-      throw new Error('Unknown encryption key version');
+  /**
+   * Decrypts with the key the ciphertext names, else with each other key: a slot
+   * may hold a newer key than the one that wrote the value (see the class comment).
+   * AES-GCM authenticates, so a wrong key fails instead of returning garbage.
+   */
+  private withFallback(version: string, attempt: (key: Buffer) => string): string {
+    const named = this.keys.get(version);
+    let error: unknown = null;
+    if (named) {
+      try {
+        return attempt(named.key);
+      } catch (err) {
+        error = err;
+      }
     }
+    for (const k of this.keys.values()) {
+      if (k === named) continue;
+      try {
+        const plaintext = attempt(k.key);
+        if (!this.warnedStale) {
+          this.warnedStale = true;
+          logger.warn(`Some stored credentials are encrypted with an earlier key (now in ${keyEnvName(k.id)}): ` +
+            'run `npm run reencrypt` in server/ to move them to the primary key.');
+        }
+        return plaintext;
+      } catch {
+        /* not this key */
+      }
+    }
+    // Do not echo the version: it is taken from the ciphertext being decrypted
+    if (!named) throw new Error('Unknown encryption key version');
+    throw error;
+  }
 
-    return this.decryptWithKey(data, keyVersion.key);
+  private warnedStale = false;
+
+  /**
+   * A stored value, encrypted with the primary key: the new ciphertext, or null
+   * when the value already is (then it needs no rewrite).
+   */
+  reencrypt(ciphertext: string): string | null {
+    const [version, data] = ciphertext.split(':');
+    if (data && version === this.primaryKeyId) {
+      try {
+        this.decryptWithKey(data, this.getPrimaryKey());
+        return null;
+      } catch {
+        /* written with an earlier key in the same slot */
+      }
+    }
+    return this.encrypt(this.decrypt(ciphertext));
   }
 
   /**
@@ -216,7 +313,7 @@ export class KeyManager {
   /**
    * Decrypt legacy (unversioned) format
    */
-  private decryptLegacy(ciphertext: string): string {
+  private decryptLegacy(ciphertext: string, key: Buffer): string {
     const buffer = Buffer.from(ciphertext, 'base64');
 
     const salt = buffer.subarray(0, SALT_LENGTH);
@@ -224,13 +321,7 @@ export class KeyManager {
     const tag = buffer.subarray(SALT_LENGTH + IV_LENGTH, SALT_LENGTH + IV_LENGTH + TAG_LENGTH);
     const encrypted = buffer.subarray(SALT_LENGTH + IV_LENGTH + TAG_LENGTH);
 
-    // Try legacy key
-    const legacyKey = this.keys.get('legacy');
-    if (!legacyKey) {
-      throw new Error('Legacy encryption key not found');
-    }
-
-    const derivedKey = crypto.pbkdf2Sync(legacyKey.key, salt, ITERATIONS, KEY_LENGTH, 'sha512');
+    const derivedKey = crypto.pbkdf2Sync(key, salt, ITERATIONS, KEY_LENGTH, 'sha512');
     const decipher = crypto.createDecipheriv(ALGORITHM, derivedKey, iv);
     decipher.setAuthTag(tag);
 

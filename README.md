@@ -237,13 +237,15 @@ Edit `server/.env` with your values:
 DATABASE_URL="postgresql://dbbackup:dbbackup_secret@localhost:5433/dbbackup?schema=public"
 JWT_ACCESS_SECRET=<random-string>
 JWT_REFRESH_SECRET=<different-random-string>
-ENCRYPTION_KEY=<64-hex-char-string>
+ENCRYPTION_KEY_PRIMARY=<64-hex-char-string>
 ```
 
 > **Generate secrets:**
 > ```bash
 > openssl rand -hex 32
 > ```
+>
+> Generate each one for this install. The encryption key protects every stored database password, SSH key and storage credential: in production the app refuses to start with a key copied from an example file, or with the example JWT secrets. If you already run with one, see [Rotating the encryption key](#rotating-the-encryption-key).
 
 ### 5. Run database migrations
 
@@ -393,6 +395,24 @@ If a connection reads its SSH key from a file (`sshPrivateKeyPath`), set **`SSH_
 ### Redis password
 
 Redis holds the job queues. `docker-compose.yml` requires **`REDIS_PASSWORD`** in your `.env` (`openssl rand -hex 32`) and starts Redis with it. Without Docker, set `requirepass` in your Redis configuration and the same value as `REDIS_PASSWORD` in `server/.env`. Job data never holds connection credentials (workers read and decrypt them from the app database when they run), but an open Redis still lets anything that reaches it read and change the queues.
+
+### Rotating the encryption key
+
+Stored credentials are encrypted with `ENCRYPTION_KEY_PRIMARY` (or `ENCRYPTION_KEY` when it is the only key). To replace the key, for example because it was copied from `server/.env.example` (older versions shipped `0101…` and `0000…` there, and the app now refuses them in production):
+
+1. Generate a new key: `openssl rand -hex 32`.
+2. Keep the old key so it can still read what it encrypted:
+   - if it is in `ENCRYPTION_KEY_PRIMARY`, move it to the next free `ENCRYPTION_KEY_V<n>` (`ENCRYPTION_KEY_V1` if you have none);
+   - if it is in `ENCRYPTION_KEY`, leave it there.
+3. Set the new key as `ENCRYPTION_KEY_PRIMARY` and restart the app. New values use it; old ones are still read with the old key. If `JWT_ACCESS_SECRET`/`JWT_REFRESH_SECRET` are not set, they are derived from this key, so everyone is signed out.
+4. Re-encrypt every stored credential with the new key:
+   - Docker: `docker compose exec dbbackup sh -c "cd server && node dist/scripts/reencrypt-credentials.js"`
+   - Otherwise, in `server/` (after `npm run build`): `npm run reencrypt`
+
+   It prints how many values it rewrote, and lists any that no configured key can decrypt (those are left as they are, and it exits with an error).
+5. Once it reports that every credential uses the primary key, remove the old key from the configuration and restart.
+
+If the old key was a published example, anyone who had a copy of the app database could decrypt it: after rotating, also change the database passwords, SSH keys and storage credentials stored in the app.
 
 ### Super admin
 

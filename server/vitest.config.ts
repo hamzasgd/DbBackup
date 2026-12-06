@@ -14,6 +14,7 @@ const integrationTests = [
   'src/controllers/data-sync.controller.test.ts',
   'src/services/write-protection.test.ts',
   'src/queue/migration.queue.test.ts',
+  'src/services/crypto/reencrypt.service.test.ts',
   'src/controllers/connection-limit.test.ts',
   'src/controllers/retention-limit.test.ts',
   'src/services/sync/sync-engine.service.test.ts',
