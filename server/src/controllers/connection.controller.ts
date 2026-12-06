@@ -291,12 +291,15 @@ export async function getHeartbeat(req: AuthRequest, res: Response, next: NextFu
 }
 
 // ─── Config bundle (backup DbBackup itself) ─────────────────────────────────
-import { exportBundle, importBundle } from '../services/config-bundle.service';
+import { exportBundle, importBundle, MIN_BUNDLE_PASSPHRASE } from '../services/config-bundle.service';
 
 export async function exportConfigBundle(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
   try {
     const { passphrase } = req.body as { passphrase: string };
-    if (!passphrase || passphrase.length < 8) throw new AppError('Passphrase (min 8 chars) is required to encrypt the bundle', 400);
+    // The bundle holds the connections' passwords and keys, protected only by this passphrase
+    if (!passphrase || passphrase.length < MIN_BUNDLE_PASSPHRASE) {
+      throw new AppError(`A passphrase of at least ${MIN_BUNDLE_PASSPHRASE} characters is required to encrypt the bundle`, 400);
+    }
     const data = await exportBundle(req.user!.userId, passphrase);
     res.setHeader('Content-Type', 'application/octet-stream');
     res.setHeader('Content-Disposition', `attachment; filename="dbbackup-config-bundle-${new Date().toISOString().slice(0, 10)}.dbbundle"`);
