@@ -11,6 +11,7 @@ import { deleteBackupArtifact } from '../services/storage.service';
 import { logger } from '../config/logger';
 import { getHeartbeatSummary } from '../services/heartbeat.service';
 import { toEngineConfig } from '../services/engines/connection-config';
+import { assertDestinationAllowed } from '../services/engines/destination-policy';
 import { isTlsUnverified } from '../services/engines/tls';
 
 function encryptConnection(data: {
@@ -95,6 +96,10 @@ export async function createConnection(req: AuthRequest, res: Response, next: Ne
       );
     }
 
+    await assertDestinationAllowed(req.user!.userId, {
+      host, port: parseInt(port, 10), sshEnabled: !!sshEnabled, sshHost: rest.sshHost, sshPort: rest.sshPort ? parseInt(rest.sshPort, 10) : 22,
+    });
+
     const encrypted = encryptConnection({ host, username, password, database, ...rest });
 
     const conn = await prisma.connection.create({
@@ -128,6 +133,14 @@ export async function updateConnection(req: AuthRequest, res: Response, next: Ne
     if (!existing) throw new AppError('Connection not found', 404);
 
     const { name, type, host, port, username, password, database, sslEnabled, sshEnabled, ...rest } = req.body;
+
+    await assertDestinationAllowed(req.user!.userId, {
+      host: host || decrypt(existing.host),
+      port: parseInt(port, 10),
+      sshEnabled: !!sshEnabled,
+      sshHost: rest.sshHost !== undefined ? rest.sshHost : decryptIfPresent(existing.sshHost),
+      sshPort: rest.sshPort ? parseInt(rest.sshPort, 10) : 22,
+    });
 
     // Only encrypt new values, keep existing encrypted values as-is
     const encrypted = {
@@ -237,13 +250,13 @@ export async function testConnection(req: AuthRequest, res: Response, next: Next
     });
     if (!conn) throw new AppError('Connection not found', 404);
 
-    const engine = engineFactory(toEngineConfig(conn));
+    const engine = engineFactory(await toEngineConfig(conn));
 
     const result = await engine.testConnection();
     await logAuditReq(req, req.user!.userId, 'TEST', 'connection', {
       connectionId: conn.id, name: conn.name, success: result.success, version: result.version,
     });
-    const warning = result.success && isTlsUnverified(toEngineConfig(conn))
+    const warning = result.success && isTlsUnverified(await toEngineConfig(conn))
       ? 'SSL is on but no CA certificate is set: the connection is encrypted, but the server\'s identity is not verified. Add the CA certificate to verify it.'
       : undefined;
     res.json({ success: true, data: { ...result, ...(warning ? { warning } : {}) } });
@@ -257,7 +270,7 @@ export async function getDbInfo(req: AuthRequest, res: Response, next: NextFunct
     });
     if (!conn) throw new AppError('Connection not found', 404);
 
-    const engine = engineFactory(toEngineConfig(conn));
+    const engine = engineFactory(await toEngineConfig(conn));
 
     const info = await engine.getDbInfo();
     res.json({ success: true, data: info });

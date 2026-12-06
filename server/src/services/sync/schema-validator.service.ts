@@ -578,8 +578,8 @@ export class SchemaValidatorService {
     }
 
     // Convert Prisma connection to ConnectionConfig
-    const sourceConfig = this.prismaConnectionToConfig(syncConfig.sourceConnection);
-    const targetConfig = this.prismaConnectionToConfig(syncConfig.targetConnection);
+    const sourceConfig = await this.prismaConnectionToConfig(syncConfig.sourceConnection);
+    const targetConfig = await this.prismaConnectionToConfig(syncConfig.targetConnection);
 
     // Determine tables to compare
     const tables = syncConfig.includeTables.length > 0 
@@ -593,7 +593,7 @@ export class SchemaValidatorService {
   /**
    * Convert Prisma connection model to ConnectionConfig
    */
-  private prismaConnectionToConfig(connection: StoredConnection): ConnectionConfig {
+  private prismaConnectionToConfig(connection: StoredConnection): Promise<ConnectionConfig> {
     return toEngineConfig(connection);
   }
 }

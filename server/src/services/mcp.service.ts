@@ -1,3 +1,4 @@
+import type { ConnectionConfig } from './engines/base.engine';
 import crypto from 'crypto';
 import { randomUUID as uuidv4 } from 'crypto';
 import { prisma } from '../config/database';
@@ -43,7 +44,7 @@ function short(s: unknown, n = 400): string {
   return str.length > n ? `${str.slice(0, n)}…` : str;
 }
 
-function buildEngineConfig(conn: StoredConnection) {
+function buildEngineConfig(conn: StoredConnection): Promise<ConnectionConfig> {
   return toEngineConfig(conn);
 }
 
@@ -105,7 +106,7 @@ export const MCP_TOOLS: McpToolDef[] = [
     },
     async handler(args, ctx) {
       const conn = await ownedConnection(ctx, args.connectionId);
-      const engine = engineFactory(buildEngineConfig(conn));
+      const engine = engineFactory(await buildEngineConfig(conn));
       const result = await engine.testConnection();
       return short(result);
     },

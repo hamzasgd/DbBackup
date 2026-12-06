@@ -1,3 +1,4 @@
+import { decrypt } from '../services/crypto.service';
 import { Queue, Worker, Job } from 'bullmq';
 import { assertWritable } from '../services/write-protection';
 import { getRedisConfig } from '../config/redis';
@@ -42,7 +43,7 @@ export async function addRestoreJob(data: RestoreJobData): Promise<void> {
   });
 }
 
-function buildConnectionConfig(conn: StoredConnection): ConnectionConfig {
+function buildConnectionConfig(conn: StoredConnection): Promise<ConnectionConfig> {
   return toEngineConfig(conn);
 }
 
@@ -101,7 +102,7 @@ export function createRestoreWorker(): Worker<RestoreJobData> {
         // Progress = how much of the file the restore tool has read
         tracker.setStage('RESTORING', outputSize(localPath) || null);
         const row = await prisma.restore.findUnique({ where: { id: jobId }, select: { strategy: true } });
-        const engine = engineFactory(buildConnectionConfig(conn));
+        const engine = engineFactory(await buildConnectionConfig(conn));
         await engine.restore(localPath, targetDatabase, {
           onBytes: (b) => tracker.setBytes(b),
           strategy: row?.strategy === 'SSH_SERVER' ? 'SSH_SERVER' : 'TUNNEL',
@@ -173,7 +174,7 @@ async function createRowForLegacyJob(data: RestoreJobData, startedAt: Date): Pro
   const conn = connId ? await prisma.connection.findFirst({ where: { id: connId, userId: data.userId } }) : null;
   let database = data.targetDatabase ?? '';
   if (!database && conn) {
-    try { database = toEngineConfig(conn).database; } catch { /* label only */ }
+    try { database = decrypt(conn.database); } catch { /* label only */ }
   }
   await prisma.restore.create({
     data: {

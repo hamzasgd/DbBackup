@@ -35,7 +35,7 @@ export async function runHeartbeatChecks(): Promise<HeartbeatSummary> {
 
     let result: { up: boolean; latencyMs: number; error?: string };
     try {
-      const engine = engineFactory(toEngineConfig(conn));
+      const engine = engineFactory(await toEngineConfig(conn));
       result = await engine.ping(HEARTBEAT_TIMEOUT_MS);
     } catch (e) {
       result = { up: false, latencyMs: 0, error: e instanceof Error ? e.message : String(e) };

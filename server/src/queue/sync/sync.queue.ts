@@ -88,8 +88,8 @@ export function createSyncWorker(): Worker<SyncJobData> {
       });
 
       try {
-        const sourceConfig = connectionToConfig(config.sourceConnection);
-        const targetConfig = connectionToConfig(config.targetConnection);
+        const sourceConfig = await connectionToConfig(config.sourceConnection);
+        const targetConfig = await connectionToConfig(config.targetConnection);
 
         const sourceEngine = engineFactory(sourceConfig);
         const targetEngine = engineFactory(targetConfig);

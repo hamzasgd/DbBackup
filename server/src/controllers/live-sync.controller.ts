@@ -47,8 +47,8 @@ export async function startLiveSync(req: AuthRequest, res: Response, next: NextF
     if (!SUPPORTED.has(source.type) || !SUPPORTED.has(target.type)) {
       throw new AppError('Live sync supports MySQL and MariaDB databases', 400, 'UNSUPPORTED');
     }
-    const s = toEngineConfig(source);
-    const t = toEngineConfig(target);
+    const s = await toEngineConfig(source);
+    const t = await toEngineConfig(target);
     if (source.id === target.id || databaseAddress(s, s.database) === databaseAddress(t, t.database)) {
       throw new AppError('The source and the target are the same database', 400, 'SAME_DATABASE');
     }

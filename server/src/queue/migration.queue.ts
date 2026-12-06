@@ -84,8 +84,8 @@ export function createMigrationWorker(): Worker<MigrationJobData> {
         // Checked again here: write protection may have been turned on while the job waited
         assertWritable(migration.targetConnection, 'migrate data into it');
         // Decrypted now, never stored in Redis
-        const sourceConfig = toEngineConfig(migration.sourceConnection);
-        const targetConfig = toEngineConfig(migration.targetConnection);
+        const sourceConfig = await toEngineConfig(migration.sourceConnection);
+        const targetConfig = await toEngineConfig(migration.targetConnection);
 
         let lastProgressUpdate = 0;
         let hasPublishedProgress = false;

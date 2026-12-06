@@ -31,7 +31,7 @@ export interface BackupJobData {
 async function decryptConn(connectionId: string): Promise<ConnectionConfig> {
   const conn = await prisma.connection.findUnique({ where: { id: connectionId } });
   if (!conn) throw new Error(`Connection not found: ${connectionId}`);
-  return toEngineConfig(conn);
+  return await toEngineConfig(conn);
 }
 
 async function getMaxRetentionDays(userId: string): Promise<number | null> {

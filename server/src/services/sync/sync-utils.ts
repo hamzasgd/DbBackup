@@ -59,7 +59,7 @@ export function escapeIdentifierPG(name: string): string {
  * Replaces the 4 duplicated inline decryption blocks scattered across
  * sync-engine.service.ts and sync.queue.ts.
  */
-export function connectionToConfig(connection: Connection): ConnectionConfig {
+export function connectionToConfig(connection: Connection): Promise<ConnectionConfig> {
   return toEngineConfig(connection);
 }
 

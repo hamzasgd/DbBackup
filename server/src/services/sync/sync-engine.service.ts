@@ -161,7 +161,7 @@ export class SyncEngineService {
     // Import engine factory dynamically to avoid circular dependencies
     const { engineFactory } = await import('../engines/engine.factory');
     
-    const config = connectionToConfig(connection);
+    const config = await connectionToConfig(connection);
     const engine = engineFactory(config);
     
     try {
@@ -326,8 +326,8 @@ export class SyncEngineService {
     }
 
     // Validate schema compatibility
-    const sourceConfig = connectionToConfig(config.sourceConnection);
-    const targetConfig = connectionToConfig(config.targetConnection);
+    const sourceConfig = await connectionToConfig(config.sourceConnection);
+    const targetConfig = await connectionToConfig(config.targetConnection);
 
     const schemaComparison = await this.schemaValidator.compareSchemas(
       sourceConfig,

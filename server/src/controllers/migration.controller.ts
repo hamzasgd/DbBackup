@@ -10,7 +10,7 @@ import { verifyMigrationConsistency } from '../services/migration-verification.s
 import { logAudit } from '../services/audit.service';
 import { toEngineConfig, type StoredConnection } from '../services/engines/connection-config';
 
-const decryptConn = (conn: StoredConnection): ConnectionConfig => toEngineConfig(conn);
+const decryptConn = (conn: StoredConnection): Promise<ConnectionConfig> => toEngineConfig(conn);
 
 export async function getMigrations(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
   try {
@@ -127,8 +127,8 @@ export async function verifyMigration(req: AuthRequest, res: Response, next: Nex
       throw new AppError('Only completed migrations can be verified', 409);
     }
 
-    const sourceConfig = decryptConn(migration.sourceConnection);
-    const targetConfig = decryptConn(migration.targetConnection);
+    const sourceConfig = await decryptConn(migration.sourceConnection);
+    const targetConfig = await decryptConn(migration.targetConnection);
     const bodyTables = Array.isArray(req.body?.tables)
       ? req.body.tables.filter((t: unknown) => typeof t === 'string' && t.trim().length > 0)
       : undefined;

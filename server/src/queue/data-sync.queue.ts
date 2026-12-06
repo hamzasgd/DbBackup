@@ -108,7 +108,7 @@ export function createDataSyncWorker(): Worker<DataSyncJobData> {
         }
 
         logger.info(`Data sync ${runId} (${run.mode} ${run.method}${run.since ? ` since ${run.since.toISOString()}` : ''}, ${run.parallel} at a time): ${run.sourceName} → ${run.targetName}`);
-        const reports = await mysqlDataSync(toEngineConfig(source), toEngineConfig(target), {
+        const reports = await mysqlDataSync(await toEngineConfig(source), await toEngineConfig(target), {
           apply: run.mode === 'APPLY',
           tables: run.tables,
           parallel: run.parallel,

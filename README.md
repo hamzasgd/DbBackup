@@ -396,9 +396,19 @@ Set **`TRUST_PROXY`** to the exact number of proxy hops in front of the app: `1`
 
 If a connection reads its SSH key from a file (`sshPrivateKeyPath`), set **`SSH_KEY_DIR`** so those paths are confined to one directory. Without it the server would read whatever absolute path the connection names. Important if more than one person can create connections.
 
-### Docker default password
+### App database password (Docker)
 
-`docker-compose.yml` ships a default app-database password (`dbbackup`). Set `DB_PASSWORD` in your `.env` before `docker compose up` — don't run production on the default.
+`docker-compose.yml` requires **`DB_PASSWORD`** in your `.env` (`openssl rand -hex 32`) for the app database. Earlier versions defaulted it to `dbbackup`. If your install was created with that default, Postgres keeps the password it was first started with: set `DB_PASSWORD=dbbackup` to start as before, then change it in both places:
+
+```bash
+docker compose exec postgres psql -U dbbackup -c "ALTER USER dbbackup PASSWORD '<new password>'"
+```
+
+Then put the new value in `DB_PASSWORD` and run `docker compose up -d`.
+
+### Where connections may point
+
+The install owner (the first account, which registration locks after, or an admin) can point a connection anywhere, including a database on the same machine. Other accounts cannot reach the DbBackup server itself (loopback and link-local addresses) or the app's own Postgres and Redis (`DATABASE_URL`, `REDIS_HOST`/`REDIS_PORT`). The check runs when a connection is saved and again each time it is used. For connections without SSL the checked address is the one used, so a DNS answer that changes in between cannot redirect it. Through an SSH tunnel, the SSH host is checked.
 
 ### Redis password
 
