@@ -6,28 +6,72 @@ import { nodeTlsOptions } from '../engines/tls';
 import { escapeIdentifierMySQL, escapeIdentifierPG } from './sync-utils';
 
 // Column types and defaults below come from the SOURCE database catalog and are
-// written into DDL that runs on the TARGET. Anything that is not a plain type
-// name / simple literal is dropped instead of being pasted into the SQL.
-// Both patterns are written so every input can be matched only one way (no
+// written into DDL that runs on the TARGET. Only built-in type names are copied
+// (with an optional length, MySQL's unsigned/zerofill, PostgreSQL's time zone
+// clause and an array suffix): a PostgreSQL user-defined type can be named
+// anything, such as "int4 references accounts", so it becomes TEXT. Defaults
+// are simple literals; a cast in one must name a built-in type as well.
+// The patterns are written so every input can be matched only one way (no
 // nested or overlapping quantifiers), which keeps matching linear-time.
-const SAFE_TYPE = /^[A-Za-z][A-Za-z0-9_ ]*(?:\(\s*\d+(?:\s*,\s*\d+)?\s*\)(?: (?:unsigned|zerofill))*)?(?:\[\])?$/i;
+const BASE_TYPES = new Set([
+  // PostgreSQL
+  'smallint', 'integer', 'int', 'int2', 'int4', 'int8', 'bigint', 'smallserial', 'serial', 'bigserial',
+  'real', 'float4', 'float8', 'double precision', 'numeric', 'decimal', 'money', 'boolean', 'bool',
+  'text', 'varchar', 'character varying', 'char', 'character', 'bpchar', 'name', 'citext', 'bytea',
+  'date', 'time', 'timetz', 'timestamp', 'timestamptz', 'interval', 'time with time zone', 'time without time zone',
+  'timestamp with time zone', 'timestamp without time zone', 'uuid', 'json', 'jsonb', 'xml',
+  'inet', 'cidr', 'macaddr', 'macaddr8', 'bit', 'bit varying', 'varbit', 'tsvector', 'tsquery',
+  'point', 'line', 'lseg', 'box', 'path', 'polygon', 'circle',
+  // MySQL / MariaDB
+  'tinyint', 'mediumint', 'float', 'double', 'dec', 'fixed', 'binary', 'varbinary',
+  'tinytext', 'mediumtext', 'longtext', 'tinyblob', 'blob', 'mediumblob', 'longblob',
+  'datetime', 'year', 'geometry', 'linestring', 'multipoint', 'multilinestring', 'multipolygon',
+  'geometrycollection', 'inet4', 'inet6',
+]);
+const TYPE_SUFFIXES = new Set(['', 'unsigned', 'zerofill', 'unsigned zerofill', 'with time zone', 'without time zone']);
+// name, then optionally (n[,m]) and words after it; "[]" is split off first
+const TYPE_PARTS = /^([A-Za-z][A-Za-z0-9_ ]*)(?:(\(\s*\d+(?:\s*,\s*\d+)?\s*\))([A-Za-z ]*))?$/;
 const SAFE_ENUM = /^(?:enum|set)\(\s*'(?:[^'\\]|'')*'(?:\s*,\s*'(?:[^'\\]|'')*')*\s*\)$/i;
+const QUOTED_WITH_CAST = /^('(?:[^'\\]|'')*')(?:::(.+))?$/;
 const SAFE_DEFAULTS = [
-  /^-?\d+(\.\d+)?$/,                               // numbers
-  /^'(?:[^'\\]|'')*'(::[A-Za-z][A-Za-z0-9_ ]*)?$/,  // quoted string, optional PG cast
+  /^-?\d+(\.\d+)?$/, // numbers
   /^(null|true|false|current_timestamp(\(\d\))?|current_date|current_time|now\(\)|localtimestamp)$/i,
 ];
 
+const words = (v: string) => v.trim().replace(/\s+/g, ' ').toLowerCase();
+
+/** The type when it is a built-in type name as described above, else null. */
+export function builtInType(type: string): string | null {
+  let t = String(type ?? '').trim();
+  let array = '';
+  if (t.endsWith('[]')) {
+    array = '[]';
+    t = t.slice(0, -2).trimEnd();
+  }
+  const m = TYPE_PARTS.exec(t);
+  if (!m || !BASE_TYPES.has(words(m[1]))) return null;
+  if (!TYPE_SUFFIXES.has(words(m[3] ?? ''))) return null;
+  const suffix = words(m[3] ?? '');
+  return `${m[1].trim()}${m[2] ? m[2].replace(/\s+/g, '') : ''}${suffix ? ` ${suffix}` : ''}${array}`;
+}
+
 function safeColumnType(type: string, targetType: string): string {
   const t = String(type ?? '').trim();
-  if (SAFE_TYPE.test(t)) return t;
+  const builtIn = builtInType(t);
+  if (builtIn) return builtIn;
   if (targetType !== 'POSTGRESQL' && SAFE_ENUM.test(t)) return t;
   return 'TEXT';
 }
 
-function safeDefault(value: string | null): string | null {
+export function safeDefault(value: string | null): string | null {
   if (value === null || value === undefined) return null;
   const v = String(value).trim();
+  const quoted = QUOTED_WITH_CAST.exec(v);
+  if (quoted) {
+    if (quoted[2] === undefined) return v;
+    const cast = builtInType(quoted[2]);
+    return cast ? `${quoted[1]}::${cast}` : null;
+  }
   return SAFE_DEFAULTS.some((re) => re.test(v)) ? v : null;
 }
 

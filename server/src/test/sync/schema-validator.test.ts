@@ -264,6 +264,32 @@ describe('SchemaValidatorService', () => {
       expect(def).toContain('AUTO_INCREMENT');
     });
 
+    it('copies built-in types only: a user-defined type name cannot add clauses to the target DDL', () => {
+      const def = (type: string, defaultValue: string | null = null) =>
+        (service as any).generateColumnDefinition({ name: 'c', type, nullable: true, defaultValue, isPrimaryKey: false }, 'POSTGRESQL', 'POSTGRESQL');
+      // A PostgreSQL enum named like this was pasted into the DDL as a foreign key
+      expect(def('int4 references accounts')).toBe('"c" TEXT');
+      expect(def('text check (false)')).toBe('"c" TEXT');
+      expect(def('mood')).toBe('"c" TEXT');
+      expect(def('ARRAY')).toBe('"c" TEXT');
+      expect(def("text", "'x'::text references usernames")).toBe('"c" text');
+      expect(def("text", "nextval('s'::regclass)")).toBe('"c" text');
+
+      for (const [type, out] of [
+        ['int4', 'int4'], ['varchar(255)', 'varchar(255)'], ['numeric(10, 2)', 'numeric(10,2)'], ['integer[]', 'integer[]'],
+        ['character varying', 'character varying'], ['timestamp with time zone', 'timestamp with time zone'],
+        ['timestamp(3) without time zone', 'timestamp(3) without time zone'], ['double precision', 'double precision'],
+      ]) expect(def(type), type).toBe(`"c" ${out}`);
+      expect(def('text', "'it''s'::character varying")).toBe(`"c" text DEFAULT 'it''s'::character varying`);
+      expect(def('int4', '42')).toBe('"c" int4 DEFAULT 42');
+
+      const my = (type: string) =>
+        (service as any).generateColumnDefinition({ name: 'c', type, nullable: true, defaultValue: null, isPrimaryKey: false }, 'MYSQL', 'MYSQL');
+      expect(my('int(10) unsigned zerofill')).toBe('`c` int(10) unsigned zerofill');
+      expect(my("enum('a','b')")).toBe("`c` enum('a','b')");
+      expect(my('int(11) references x')).toBe('`c` TEXT');
+    });
+
     it('should convert AUTO_INCREMENT to SERIAL for PostgreSQL', () => {
       const column = {
         name: 'id',
