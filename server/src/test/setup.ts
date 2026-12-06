@@ -32,6 +32,9 @@ beforeEach(async () => {
   await prisma.syncState.deleteMany();
   await prisma.syncConfiguration.deleteMany();
   await prisma.connection.deleteMany();
+  // Backups have no foreign key to users, so they would outlive them and
+  // count in the next file's platform-wide totals
+  await prisma.backup.deleteMany();
   await prisma.refreshToken.deleteMany();
   await prisma.user.deleteMany();
 });
