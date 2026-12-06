@@ -61,14 +61,21 @@ describe('reencryptStoredCredentials', () => {
         backupPassphrase: old.encrypt('pass-2'), backupPassphraseHistory: [old.encrypt('pass-1'), getKeyManager().encrypt('pass-0')],
       },
     });
+    const access = await prisma.dbAccess.create({
+      data: {
+        userId: user.id, connectionId: conn.id, name: 'gw', username: `gw_${Date.now()}`, hashNative: '00'.repeat(20), hashSha2: '00'.repeat(32),
+        database: 'shop', tables: [], privileges: ['SELECT'], backendUser: 'dbb_gw', backendHost: '%', backendPassword: old.encrypt('gw-pw'),
+      },
+    });
     await prisma.notificationSettings.create({
       data: { userId: user.id, smtpPass: old.encrypt('smtp-pw'), discordWebhookUrl: 'https://discord.example.com/api/webhooks/1/abc' },
     });
 
     const result = await reencryptStoredCredentials();
     // 6 connection columns (host, username, password, database, sslKey, sshUsername), 2 S3, the passphrase,
-    // 1 history entry, smtpPass and the plain-text Discord URL; sshHost and one history entry already used NEW
-    expect(result).toEqual({ rewritten: 12, current: 2, unreadable: [`connection.sshPrivateKey (id ${conn.id})`] });
+    // 1 history entry, smtpPass, the plain-text Discord URL and the gateway's backend password;
+    // sshHost and one history entry already used NEW
+    expect(result).toEqual({ rewritten: 13, current: 2, unreadable: [`connection.sshPrivateKey (id ${conn.id})`] });
 
     // Everything but the unreadable value now decrypts with the new key alone
     const after = managerWith({ ENCRYPTION_KEY_PRIMARY: NEW });
@@ -82,8 +89,9 @@ describe('reencryptStoredCredentials', () => {
     const n = await prisma.notificationSettings.findUniqueOrThrow({ where: { userId: user.id } });
     expect(after.decrypt(n.smtpPass!)).toBe('smtp-pw');
     expect(after.decrypt(n.discordWebhookUrl!)).toBe('https://discord.example.com/api/webhooks/1/abc');
+    expect(after.decrypt((await prisma.dbAccess.findUniqueOrThrow({ where: { id: access.id } })).backendPassword)).toBe('gw-pw');
 
     // A second run has nothing to do
-    expect(await reencryptStoredCredentials()).toMatchObject({ rewritten: 0, current: 14 });
+    expect(await reencryptStoredCredentials()).toMatchObject({ rewritten: 0, current: 15 });
   }, 60_000); // each value costs a PBKDF2 derivation per key tried
 });

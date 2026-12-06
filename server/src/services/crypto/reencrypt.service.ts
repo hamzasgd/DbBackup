@@ -6,6 +6,7 @@ const ENCRYPTED = {
   connection: ['host', 'username', 'password', 'database', 'sslCa', 'sslCert', 'sslKey', 'sshHost', 'sshUsername', 'sshPrivateKey', 'sshPassphrase'],
   storageSettings: ['accessKeyId', 'secretAccessKey', 'gdriveClientSecret', 'gdriveRefreshToken', 'backupPassphrase'],
   notificationSettings: ['smtpPass', 'slackWebhookUrl', 'discordWebhookUrl', 'telegramBotToken', 'whatsappAccessToken'],
+  dbAccess: ['backendPassword'],
 } as const;
 
 /** Columns that older versions stored in plain text: such a value is encrypted as it is. */
