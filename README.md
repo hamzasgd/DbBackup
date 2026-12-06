@@ -338,7 +338,7 @@ Despite all of this, **security features reduce risk — they do not guarantee o
 | SSL on + CA certificate | Encryption required **and** the certificate is verified against the CA, including the host name |
 | + client certificate and key | Sent for mutual TLS |
 
-These settings apply to everything: backups and restores (`pg_dump`, `psql`, `pg_restore`, `mysqldump`, `mariadb-dump`, `mysql`, `mongodump`), migrations, exports, sync and verification. Paste your provider's CA certificate (for example the AWS RDS or DigitalOcean CA bundle) into the connection to get full verification. Through an SSH tunnel, PostgreSQL still checks the real host name; MySQL/MariaDB clients can only check the certificate chain there, and the tunnel is protected by its pinned host key.
+These settings apply to everything: backups and restores (`pg_dump`, `psql`, `pg_restore`, `mysqldump`, `mariadb-dump`, `mysql`, `mongodump`, `redis-cli`), migrations, exports, sync and verification. For Redis the app makes the TLS connection itself and hands `redis-cli` a private local socket, because `redis-cli` checks the certificate chain but not the host name (earlier versions ignored SSL for Redis and sent the password and the snapshot in plain text). Paste your provider's CA certificate (for example the AWS RDS or DigitalOcean CA bundle) into the connection to get full verification. Through an SSH tunnel, PostgreSQL still checks the real host name; MySQL/MariaDB clients can only check the certificate chain there, and the tunnel is protected by its pinned host key.
 
 ### SSH host keys
 

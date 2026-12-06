@@ -196,3 +196,66 @@ export function mongoCliTlsArgs(config: ConnectionConfig, files: TlsFiles): stri
   }
   return args;
 }
+
+/**
+ * A TLS connection made by Node, for a CLI tool that cannot verify the server
+ * fully: redis-cli checks the certificate chain but not the host name (a
+ * certificate from the same CA issued for another host is accepted). The tool
+ * connects to a Unix socket in a private directory; each connection to it is
+ * relayed over TLS with nodeTlsOptions() (chain, host name, client certificate).
+ */
+export class TlsRelay {
+  /** Socket path to give the tool (redis-cli -s). */
+  readonly path: string;
+  private server: net.Server;
+  private sockets = new Set<net.Socket>();
+  private dir: string;
+  /** Why the TLS connection failed, if it did: the tool only sees the socket close. */
+  error: Error | null = null;
+
+  private constructor(dir: string, server: net.Server) {
+    this.dir = dir;
+    this.path = path.join(dir, 's');
+    this.server = server;
+  }
+
+  /** `connectHost`/`port`: where to connect (127.0.0.1 and the local port of an SSH tunnel). */
+  static async open(config: ConnectionConfig, connectHost: string, port: number): Promise<TlsRelay> {
+    const options = nodeTlsOptions(config, 'pg');
+    if (!options) throw new Error('TlsRelay needs a connection with SSL enabled');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dbbk-tls-relay-'));
+    const relay: TlsRelay = new TlsRelay(dir, net.createServer((local) => {
+      const remote = tls.connect({ host: connectHost, port, ...options });
+      relay.sockets.add(local).add(remote);
+      local.pause(); // nothing goes out before the server is verified
+      remote.once('secureConnect', () => {
+        local.pipe(remote);
+        remote.pipe(local);
+        local.resume();
+      });
+      remote.on('error', (err) => {
+        relay.error ??= err;
+        local.destroy();
+      });
+      local.on('error', () => remote.destroy());
+      local.on('close', () => { remote.destroy(); relay.sockets.delete(local); });
+      remote.on('close', () => { local.destroy(); relay.sockets.delete(remote); });
+    }));
+    try {
+      await new Promise<void>((resolve, reject) => {
+        relay.server.once('error', reject);
+        relay.server.listen(relay.path, resolve);
+      });
+    } catch (err) {
+      fs.rmSync(dir, { recursive: true, force: true });
+      throw err;
+    }
+    return relay;
+  }
+
+  close(): void {
+    this.server.close();
+    for (const s of this.sockets) s.destroy();
+    fs.rmSync(this.dir, { recursive: true, force: true });
+  }
+}

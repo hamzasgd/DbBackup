@@ -56,6 +56,7 @@ jobs:
       E2E_MARIADB_URL: mysql://root:pw@127.0.0.1:3306
       E2E_MONGODB_URL: mongodb://e2e:pw@127.0.0.1:27017
       E2E_REDIS_URL: redis://:pw@127.0.0.1:6380 # flushed by the Redis backup test
+      E2E_REDIS_TLS_URL: redis://:pw@127.0.0.1:6381 # TLS only, certificate for localhost
       REDIS_HOST: 127.0.0.1 # the app's queues (app suite, integration tests)
       REDIS_PORT: '6379'
       TEST_DATABASE_URL: postgresql://postgres:pw@127.0.0.1:5432/dbbackup_test
@@ -140,6 +141,9 @@ jobs:
           docker run -d --name mongo --network host mongo:7.0 --auth --bind_ip 127.0.0.1 --port 27017
           docker run -d --name redis-backup -p 6380:6379 redis:7.4 redis-server --requirepass pw
           docker run -d --name redis-queues -p 6379:6379 redis:7.4
+          docker run -d --name redis-tls -p 6381:6379 -v "$c:/certs:ro" redis:7.4 redis-server --requirepass pw \
+            --port 0 --tls-port 6379 --tls-cert-file /certs/server.crt --tls-key-file /certs/server.key \
+            --tls-ca-cert-file /certs/ca.crt --tls-auth-clients no
           # Checked from the host, each try limited to 5 s: on first start the postgres and
           # mariadb images run a temporary server that only listens inside the container,
           # so a check passes once the real server is up.
@@ -155,6 +159,7 @@ jobs:
           ready mariadb-admin -h 127.0.0.1 -P 3306 -uroot -ppw ping
           ready redis-cli -p 6380 -a pw --no-auth-warning ping
           ready redis-cli -p 6379 ping
+          ready redis-cli -p 6381 --tls --cacert "$c/ca.crt" -a pw --no-auth-warning ping
           ready docker exec mongo mongosh --quiet --eval 'db.runCommand({ ping: 1 }).ok'
           PGPASSWORD=pw psql -h 127.0.0.1 -U postgres -qX -c 'CREATE DATABASE dbbackup_e2e_app' -c 'CREATE DATABASE dbbackup_test'
           psql --version; mariadb --version; mongodump --version | head -1; redis-cli --version
@@ -174,4 +179,4 @@ jobs:
         run: |
           docker ps -a
           # A container that never started (setup failed earlier) is not a second error
-          for c in pg mariadb mongo redis-backup redis-queues; do echo "::group::$c"; docker logs --tail 80 "$c" 2>&1 || echo "($c not running)"; echo "::endgroup::"; done
+          for c in pg mariadb mongo redis-backup redis-queues redis-tls; do echo "::group::$c"; docker logs --tail 80 "$c" 2>&1 || echo "($c not running)"; echo "::endgroup::"; done

@@ -3,7 +3,9 @@ import fs from 'fs';
 import { engineFactory } from '../../services/engines/engine.factory';
 import type { ConnectionConfig } from '../../services/engines/base.engine';
 import { exportPostgres, exportMySQL } from '../../services/export.service';
-import { PG, MARIADB, TLS_CA, TLS_WRONG_CA, uniq, tmpDir, engineConfig, pgCreateDb, pgDropDb, pgAdmin, myAdmin, CollectingResponse } from './helpers';
+import os from 'os';
+import { Redis } from 'ioredis';
+import { PG, MARIADB, REDIS_TLS, TLS_CA, TLS_WRONG_CA, uniq, tmpDir, engineConfig, pgCreateDb, pgDropDb, pgAdmin, myAdmin, CollectingResponse } from './helpers';
 
 /**
  * The test servers present a certificate issued by the test CA for "localhost"
@@ -116,5 +118,64 @@ describe.skipIf(!ready)('TLS verification for backups and driver queries', () =>
       expect(backup.fileSize).toBeGreaterThan(0);
       expect(await myExport(cfg)).toContain('# TABLE: t');
     });
+  });
+});
+
+/**
+ * redis-cli's own TLS checks the chain but not the host name, so the Redis engine
+ * connects through a TlsRelay that verifies both. The server accepts TLS only.
+ */
+describe.skipIf(!(REDIS_TLS && TLS_CA && TLS_WRONG_CA))('TLS for Redis connections', () => {
+  const out = tmpDir();
+  const relayDirs = () => fs.readdirSync(os.tmpdir()).filter((f) => f.startsWith('dbbk-tls-relay-'));
+  let before: string[];
+
+  beforeAll(async () => {
+    before = relayDirs();
+    const redis = new Redis({
+      host: 'localhost', port: Number(REDIS_TLS!.port), password: decodeURIComponent(REDIS_TLS!.password),
+      tls: { ca: TLS_CA!, servername: 'localhost' },
+    });
+    await redis.set('tls:key', 'over tls');
+    redis.disconnect();
+  });
+  afterAll(() => {
+    fs.rmSync(out, { recursive: true, force: true });
+  });
+
+  const cfg = (host: string, extra: Partial<ConnectionConfig>) => engineConfig('REDIS', REDIS_TLS!, '0', { host, sslEnabled: true, ...extra });
+
+  it('CA + matching host name: test, ping and backup succeed over TLS', async () => {
+    const engine = engineFactory(cfg('localhost', { sslCa: TLS_CA! }));
+    const t = await engine.testConnection();
+    expect(t).toMatchObject({ success: true });
+    expect(t.version).toMatch(/^\d+\.\d+/);
+    expect(await engine.ping()).toMatchObject({ up: true });
+    const backup = await engine.backup(out);
+    expect(fs.readFileSync(backup.filePath).subarray(0, 5).toString('latin1')).toBe('REDIS');
+    expect(fs.readFileSync(backup.filePath).includes('over tls')).toBe(true);
+  });
+
+  it('CA + host name not in the certificate: refused (redis-cli alone would accept it)', async () => {
+    const engine = engineFactory(cfg('127.0.0.1', { sslCa: TLS_CA! }));
+    const t = await engine.testConnection();
+    expect(t.success).toBe(false);
+    expect(t.message).toMatch(/TLS connection to Redis failed: .*(IP: 127\.0\.0\.1 is not in the cert's list|does not match)/);
+    await expect(engine.backup(out)).rejects.toThrow(/TLS connection to Redis failed/);
+    expect(await engine.ping()).toMatchObject({ up: false, error: expect.stringMatching(/TLS connection to Redis failed/) });
+  });
+
+  it('wrong CA: refused', async () => {
+    const t = await engineFactory(cfg('localhost', { sslCa: TLS_WRONG_CA! })).testConnection();
+    expect(t.success).toBe(false);
+    expect(t.message).toMatch(/TLS connection to Redis failed: .*(self[- ]signed|unable to verify|unable to get)/i);
+  });
+
+  it('SSL on without a CA: encrypted, certificate not verified', async () => {
+    expect(await engineFactory(cfg('127.0.0.1', {})).testConnection()).toMatchObject({ success: true });
+  });
+
+  it('leaves no relay sockets behind', () => {
+    expect(relayDirs()).toEqual(before);
   });
 });

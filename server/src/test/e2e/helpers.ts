@@ -18,6 +18,8 @@ export const PG = dbUrl('E2E_POSTGRES_URL');
 export const MARIADB = dbUrl('E2E_MARIADB_URL');
 export const MONGO = dbUrl('E2E_MONGODB_URL');
 export const REDIS = dbUrl('E2E_REDIS_URL');
+/** A Redis that only accepts TLS, with a certificate from E2E_TLS_CA_FILE for DNS:localhost only */
+export const REDIS_TLS = dbUrl('E2E_REDIS_TLS_URL');
 export const APP_DB = process.env.E2E_APP_DATABASE_URL ?? null;
 export const TLS_CA = process.env.E2E_TLS_CA_FILE ? fs.readFileSync(process.env.E2E_TLS_CA_FILE, 'utf8') : null;
 export const TLS_WRONG_CA = process.env.E2E_TLS_WRONG_CA_FILE ? fs.readFileSync(process.env.E2E_TLS_WRONG_CA_FILE, 'utf8') : null;
