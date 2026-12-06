@@ -1,4 +1,5 @@
 import nodemailer from 'nodemailer';
+import crypto from 'crypto';
 import axios from 'axios';
 import { prisma } from '../config/database';
 import { logger } from '../config/logger';
@@ -46,23 +47,32 @@ function escapeHtml(str: string | number | boolean): string {
     .replace(/'/g, '&#39;');
 }
 
-// Cache transporters by SMTP config fingerprint to avoid creating new connections per email
+// One pooled transporter per account, reused only while the account's SMTP
+// settings (including the password) are unchanged: never shared between
+// accounts, so typing another account's host and user name gets you your own
+// (unauthenticated) connection, not theirs.
 type MailTransporter = ReturnType<typeof nodemailer.createTransport>;
-const transporterCache = new Map<string, { transporter: MailTransporter; createdAt: number }>();
-const TRANSPORTER_TTL = 10 * 60 * 1000; // 10 minutes
-
-function getTransporter(settings: {
+interface SmtpSettings {
   smtpHost: string;
   smtpPort: number;
   smtpUser?: string | null;
   smtpPass?: string | null;
   smtpSecure: boolean;
-}): MailTransporter {
-  const key = `${settings.smtpHost}:${settings.smtpPort}:${settings.smtpUser ?? ''}`;
-  const cached = transporterCache.get(key);
-  if (cached && Date.now() - cached.createdAt < TRANSPORTER_TTL) {
+}
+const transporterCache = new Map<string, { transporter: MailTransporter; fingerprint: string; createdAt: number }>();
+const TRANSPORTER_TTL = 10 * 60 * 1000; // 10 minutes
+
+/** Exported for tests. */
+export function getTransporter(userId: string, settings: SmtpSettings): MailTransporter {
+  const pass = settings.smtpUser && settings.smtpPass ? decrypt(settings.smtpPass) : '';
+  const fingerprint = crypto.createHash('sha256')
+    .update(JSON.stringify([settings.smtpHost, settings.smtpPort, settings.smtpSecure, settings.smtpUser ?? '', pass]))
+    .digest('hex');
+  const cached = transporterCache.get(userId);
+  if (cached && cached.fingerprint === fingerprint && Date.now() - cached.createdAt < TRANSPORTER_TTL) {
     return cached.transporter;
   }
+  cached?.transporter.close();
 
   const transporter = nodemailer.createTransport({
     host: settings.smtpHost,
@@ -70,30 +80,19 @@ function getTransporter(settings: {
     secure: settings.smtpSecure,
     pool: true,
     maxConnections: 3,
-    auth: settings.smtpUser
-      ? {
-          user: settings.smtpUser,
-          pass: settings.smtpPass ? decrypt(settings.smtpPass) : '',
-        }
-      : undefined,
+    auth: settings.smtpUser ? { user: settings.smtpUser, pass } : undefined,
   });
 
-  transporterCache.set(key, { transporter, createdAt: Date.now() });
+  transporterCache.set(userId, { transporter, fingerprint, createdAt: Date.now() });
   return transporter;
 }
 
 async function sendEmail(
-  settings: {
-    emailAddress: string;
-    smtpHost: string;
-    smtpPort: number;
-    smtpUser?: string | null;
-    smtpPass?: string | null;
-    smtpSecure: boolean;
-  },
+  userId: string,
+  settings: SmtpSettings & { emailAddress: string },
   payload: NotificationPayload,
 ): Promise<void> {
-  const transporter = getTransporter(settings);
+  const transporter = getTransporter(userId, settings);
 
   // Escape all user-controlled content before HTML interpolation
   const safeTitle = escapeHtml(payload.title);
@@ -219,6 +218,7 @@ export async function notify(userId: string, payload: NotificationPayload): Prom
     if (settings.emailEnabled && settings.emailAddress && settings.smtpHost) {
       tasks.push(
         sendEmail(
+          userId,
           {
             emailAddress: settings.emailAddress,
             smtpHost: settings.smtpHost,
@@ -297,6 +297,7 @@ export async function testNotification(
         return { success: false, error: 'Email settings incomplete' };
       }
       await sendEmail(
+        userId,
         {
           emailAddress: settings.emailAddress,
           smtpHost: settings.smtpHost,
