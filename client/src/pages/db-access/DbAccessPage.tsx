@@ -357,8 +357,13 @@ function Sessions({ access }: { access: DbAccess }) {
               {(queries.data?.data.data.queries ?? []).map((q) => (
                 <div key={q.id} className="flex gap-2 text-xs">
                   <span className="text-gray-400 shrink-0 w-20 whitespace-nowrap">{new Date(q.at).toLocaleTimeString()}</span>
-                  <span className={`shrink-0 w-16 ${q.kind === 'BLOCKED' ? 'text-red-600' : 'text-gray-500'}`}>{q.kind}</span>
-                  <code className="text-gray-800 whitespace-pre-wrap break-all">{q.sql}</code>
+                  <span className={`shrink-0 w-16 ${q.kind === 'BLOCKED' || q.status === 'ERROR' ? 'text-red-600' : 'text-gray-500'}`}>{q.kind}</span>
+                  <div className="min-w-0">
+                    <code className="text-gray-800 whitespace-pre-wrap break-all">{q.sql}</code>
+                    {q.status === 'ERROR' && (
+                      <p className="text-red-600 break-words">Error{q.errorCode !== null ? ` ${q.errorCode}` : ''}: {q.error}</p>
+                    )}
+                  </div>
                 </div>
               ))}
               {queries.data && !queries.data.data.data.queries.length && <p className="text-xs text-gray-500">No queries in this session.</p>}

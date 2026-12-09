@@ -846,6 +846,11 @@ model DbAccessQuery {
   /// QUERY, PREPARE, EXECUTE, USE or BLOCKED
   kind      String
   sql       String
+  /// How the database answered: OK or ERROR. Empty if it never did (the session ended first) or the gateway did not see it
+  status    String?
+  /// The database's error, for ERROR
+  errorCode Int?
+  error     String?
 
   @@index([sessionId, at])
   @@index([at])

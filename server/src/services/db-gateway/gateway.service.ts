@@ -10,7 +10,7 @@ import { nodeTlsOptions } from '../engines/tls';
 import type { ConnectionConfig } from '../engines/base.engine';
 import { SSHTunnel } from '../ssh.service';
 import { sanitizeForLog } from '../../utils/sanitize';
-import { AccessUnavailable, DEFAULT_ADVERTISED_VERSION, BackendTarget, GatewayAccount, GatewayServer, QueryKind } from './server';
+import { AccessUnavailable, DEFAULT_ADVERTISED_VERSION, BackendTarget, GatewayAccount, GatewayServer, QueryKind, QueryResult } from './server';
 import { logText } from './protocol';
 import type { Prisma } from '@prisma/client';
 import { BackendState, onlyReads, setBackendState, wantedBackendState, WRITE_PRIVILEGES } from './provision';
@@ -208,18 +208,61 @@ function connectTcp(host: string, port: number): Promise<net.Socket> {
 
 // ── Query log, written in batches
 
-let pendingQueries: { sessionId: string; kind: string; sql: string; at: Date }[] = [];
+interface LoggedQuery {
+  id: string; sessionId: string; kind: string; sql: string; at: Date;
+  status?: string; errorCode?: number; error?: string;
+}
+let pendingQueries: LoggedQuery[] = [];
+/** How the database answered, by logged statement, until written */
+let pendingResults = new Map<string, QueryResult>();
 let flushTimer: NodeJS.Timeout | null = null;
+/** One write at a time: an answer is written after the statement it belongs to */
+let flushing: Promise<void> = Promise.resolve();
 
-async function flushQueries(): Promise<void> {
+function scheduleFlush(): void {
+  if (pendingQueries.length >= 500) void flushQueries();
+  else if (!flushTimer) flushTimer = setTimeout(() => void flushQueries(), 2000);
+}
+
+const resultFields = (r: QueryResult) => r.status === 'ERROR'
+  ? { status: 'ERROR', errorCode: r.code, error: r.message.slice(0, 2000) }
+  : { status: 'OK' };
+
+function flushQueries(): Promise<void> {
+  if (flushTimer) clearTimeout(flushTimer);
   flushTimer = null;
   const batch = pendingQueries;
+  const results = pendingResults;
   pendingQueries = [];
-  if (!batch.length) return;
+  pendingResults = new Map();
+  flushing = flushing.then(() => writeQueries(batch, results));
+  return flushing;
+}
+
+async function writeQueries(batch: LoggedQuery[], results: Map<string, QueryResult>): Promise<void> {
+  // Answers that came before the statement was written go in with it
+  for (const q of batch) {
+    const r = results.get(q.id);
+    if (r) {
+      Object.assign(q, resultFields(r));
+      results.delete(q.id);
+    }
+  }
   try {
-    await prisma.dbAccessQuery.createMany({ data: batch });
+    if (batch.length) await prisma.dbAccessQuery.createMany({ data: batch });
   } catch (e) {
     logger.warn(`DB gateway: could not save ${batch.length} logged queries: ${(e as Error).message}`);
+  }
+  if (!results.size) return;
+  // The rest belong to statements written before: every OK in one statement, errors one by one (they are few)
+  const ok: string[] = [];
+  const errors: [string, QueryResult][] = [];
+  for (const [id, r] of results) (r.status === 'OK' ? ok.push(id) : errors.push([id, r]));
+  try {
+    if (ok.length) await prisma.dbAccessQuery.updateMany({ where: { id: { in: ok } }, data: { status: 'OK' } });
+    for (const [id, r] of errors) await prisma.dbAccessQuery.updateMany({ where: { id }, data: resultFields(r) });
+  } catch (e) {
+    logger.warn(`DB gateway: could not save how the database answered ${results.size} logged queries: ${(e as Error).message}`);
   }
 }
 
@@ -339,9 +382,14 @@ export async function startDbGateway(): Promise<void> {
         return s.id;
       },
       query: (sessionId, _accountId, kind: QueryKind, sql) => {
-        pendingQueries.push({ sessionId, kind, sql: logText(sql), at: new Date() });
-        if (pendingQueries.length >= 500) void flushQueries();
-        else if (!flushTimer) flushTimer = setTimeout(() => void flushQueries(), 2000);
+        const id = crypto.randomUUID();
+        pendingQueries.push({ id, sessionId, kind, sql: logText(sql), at: new Date() });
+        scheduleFlush();
+        return id;
+      },
+      queryResult: (_sessionId, ref, result) => {
+        pendingResults.set(ref, result);
+        scheduleFlush();
       },
       sessionEnded: (sessionId, s) => {
         void flushQueries().then(() => prisma.dbAccessSession.update({

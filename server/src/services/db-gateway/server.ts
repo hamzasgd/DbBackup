@@ -10,7 +10,7 @@ import { BackendError, loginBackend } from './backend';
 import {
   BLOCKED_COMMANDS, CLIENT, COM, GATEWAY_CAPS, LOGGED_COMMANDS, MAX_PAYLOAD, PacketSplitter, buildAuthSwitch, buildErr,
   buildGreeting, checkNative, checkSha2, commandText, encodePacket, executeText, newScramble, parseHandshakeResponse,
-  readStatement, statementDecoder,
+  ReplyScanner, parseErr, readStatement, statementDecoder,
 } from './protocol';
 
 /** A person's access, as the gateway needs it to let them in */
@@ -42,6 +42,9 @@ export interface BackendTarget {
 
 export type QueryKind = 'QUERY' | 'PREPARE' | 'EXECUTE' | 'COMMAND' | 'USE' | 'BLOCKED';
 
+/** How the database answered a logged statement */
+export type QueryResult = { status: 'OK' } | { status: 'ERROR'; code: number; message: string };
+
 export interface SessionInfo {
   accountId: string;
   clientIp: string;
@@ -53,7 +56,13 @@ export interface GatewayHooks {
   findAccount(username: string): Promise<GatewayAccount | null>;
   openBackend(account: GatewayAccount): Promise<BackendTarget>;
   sessionStarted(info: SessionInfo): Promise<string>;
-  query(sessionId: string, accountId: string, kind: QueryKind, sql: string): void;
+  /** A statement for the log. What it returns names it in queryResult */
+  query(sessionId: string, accountId: string, kind: QueryKind, sql: string): string | void;
+  /**
+   * How the database answered a QUERY, PREPARE, EXECUTE or USE that query() named: an error as soon as it
+   * comes, OK once the next command is sent or the session ends. Not called if the database never answered
+   */
+  queryResult?(sessionId: string, ref: string, result: QueryResult): void;
   sessionEnded(sessionId: string, stats: { bytesIn: number; bytesOut: number; queries: number; error: string | null }): void;
   /** Login failures, so they can be shown and rate limited */
   loginFailed?(username: string, clientIp: string, reason: string): void;
@@ -494,10 +503,40 @@ export class GatewayServer {
     // What the session sent of what the gateway refuses, and of the commands logged one by one
     let refused = 0;
     let commands = 0;
+    // The logged statement the database is answering, and how it answered so far. The client waits for the
+    // answer to one command before it sends the next, so what comes back belongs to the last command sent
+    let answering: { ref: string; seq: number; replied: boolean; failed: boolean } | null = null;
+    const result = (ref: string, res: QueryResult) => {
+      // The log is not worth a session: a hook that fails is reported, not thrown into the relay
+      try {
+        this.o.hooks.queryResult?.(sessionId, ref, res);
+      } catch (e) {
+        this.report('Logging how the database answered', e);
+      }
+    };
+    const settle = () => {
+      const a = answering;
+      answering = null;
+      if (a?.replied && !a.failed) result(a.ref, { status: 'OK' });
+    };
+    const scanner = new ReplyScanner(
+      (seq) => {
+        if (answering && seq === ((answering.seq + 1) & 0xff)) answering.replied = true;
+      },
+      (_seq, start) => {
+        const a = answering;
+        if (!a?.replied || a.failed || start.length < 3) return;
+        a.failed = true;
+        const e = parseErr(start);
+        result(a.ref, { status: 'ERROR', code: e.code, message: e.message });
+      },
+    );
+    let scanning = true;
     const close = (reason?: string) => {
       if (closed) return;
       closed = true;
       this.sessions.delete(r.gatewayId);
+      settle();
       if (commands > MAX_LOGGED_COMMANDS) {
         this.o.hooks.query(sessionId, account.id, 'COMMAND', `(${commands - MAX_LOGGED_COMMANDS} more commands of this kind, not logged one by one)`);
       }
@@ -519,6 +558,16 @@ export class GatewayServer {
     // Database → client: unchanged
     const toClient = (d: Buffer) => {
       stats.bytesOut += d.length;
+      if (scanning) {
+        try {
+          scanner.push(d);
+        } catch (e) {
+          // Only the log loses the answers: the bytes still go to the client
+          scanning = false;
+          answering = null;
+          this.report('Answer from the database', e);
+        }
+      }
       if (!client.write(d)) {
         backend.pause();
         client.once('drain', () => backend.resume());
@@ -592,24 +641,29 @@ export class GatewayServer {
       }
       if (decodeNext) decode = decodeNext;
       let payload = p.payload;
+      // A new command: the answer to the one before it is complete
+      settle();
+      const awaitAnswer = (ref: string | void) => {
+        if (ref) answering = { ref, seq: p.seq, replied: false, failed: false };
+      };
       if (cmd === COM.QUERY) {
         stats.queries++;
         const killed = this.rewriteKill(sql!, account.id);
         if (killed) payload = Buffer.concat([Buffer.from([COM.QUERY]), Buffer.from(killed, 'utf8')]);
-        this.o.hooks.query(sessionId, account.id, 'QUERY', sql!);
+        awaitAnswer(this.o.hooks.query(sessionId, account.id, 'QUERY', sql!));
       } else if (cmd === COM.STMT_PREPARE) {
         stats.queries++;
-        this.o.hooks.query(sessionId, account.id, 'PREPARE', text!);
+        awaitAnswer(this.o.hooks.query(sessionId, account.id, 'PREPARE', text!));
       } else if (cmd === COM.STMT_EXECUTE) {
         // With the values sent, so that what was written can be seen as well as what was prepared
         stats.queries++;
-        this.o.hooks.query(sessionId, account.id, 'EXECUTE', executeText(payload));
+        awaitAnswer(this.o.hooks.query(sessionId, account.id, 'EXECUTE', executeText(payload)));
       } else if (LOGGED_COMMANDS.has(cmd)) {
         // The database does not always answer these, so they alone could fill the log: past a number they are counted
         stats.queries++;
         if (++commands <= MAX_LOGGED_COMMANDS) this.o.hooks.query(sessionId, account.id, 'COMMAND', commandText(cmd, payload));
       } else if (cmd === COM.INIT_DB) {
-        this.o.hooks.query(sessionId, account.id, 'USE', `USE ${decode.decode(payload.subarray(1))}`);
+        awaitAnswer(this.o.hooks.query(sessionId, account.id, 'USE', `USE ${decode.decode(payload.subarray(1))}`));
       } else if (cmd === COM.PROCESS_KILL && payload.length >= 5) {
         const target = this.backendThread(payload.readUInt32LE(1), account.id);
         if (target !== null) {

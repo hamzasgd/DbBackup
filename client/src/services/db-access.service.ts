@@ -64,6 +64,10 @@ export interface AccessQuery {
   at: string
   kind: 'QUERY' | 'PREPARE' | 'EXECUTE' | 'COMMAND' | 'USE' | 'BLOCKED'
   sql: string
+  /** How the database answered; null if it never did, or for statements logged before this was recorded */
+  status: 'OK' | 'ERROR' | null
+  errorCode: number | null
+  error: string | null
 }
 
 export interface AccessInput {
