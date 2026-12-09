@@ -6,6 +6,7 @@ import {
 } from './protocol';
 import { grantStatements, normalizePrivileges, onlyReads, PRESETS, WRITE_PRIVILEGES } from './provision';
 import { gatewayConfig } from './gateway.service';
+import { KILL_RE } from './server';
 
 describe('gateway protocol', () => {
   it('accepts the right password with either login method, and nothing else', () => {
@@ -72,6 +73,29 @@ describe('gateway protocol', () => {
     // What did arrive is bounded
     const flooded = new PacketSplitter(1000);
     expect(() => flooded.push(Buffer.concat([Buffer.from([0xff, 0xff, 0x00]), Buffer.alloc(1001)]))).toThrow(/more than 1000 bytes arrived/);
+  });
+
+  it('keeps a packet that arrives a byte at a time in one buffer, and nothing after refusing a stream', () => {
+    const payload = Buffer.alloc(65_000, 0x61);
+    const wire = Buffer.concat([encodePacket(3, payload), Buffer.from([9, 0])]);
+    const s = new PacketSplitter(70_000);
+    const got: Packet[] = [];
+    for (let i = 0; i < wire.length; i++) got.push(...s.push(wire.subarray(i, i + 1)));
+    expect(got).toHaveLength(1);
+    expect(got[0].seq).toBe(3);
+    expect(got[0].payload.equals(payload)).toBe(true);
+    expect(s.rest().equals(Buffer.from([9, 0]))).toBe(true);
+    // Kept aside as one buffer, at most twice what arrived: not one Buffer per read
+    const partway = new PacketSplitter(70_000);
+    for (let i = 0; i < 40_000; i++) partway.push(wire.subarray(i, i + 1));
+    const kept = (partway as unknown as { buf: Buffer }).buf;
+    expect(Buffer.isBuffer(kept)).toBe(true);
+    expect(kept.length).toBeLessThanOrEqual(80_000);
+    expect(partway.rest().equals(wire.subarray(0, 40_000))).toBe(true);
+    // A stream refused for its size keeps nothing of it
+    const flooded = new PacketSplitter(1000);
+    expect(() => flooded.push(Buffer.concat([Buffer.from([0xff, 0xff, 0x00]), Buffer.alloc(1001)]))).toThrow(/more than 1000 bytes/);
+    expect(flooded.rest().length).toBe(0);
   });
 
   it('reads a client login packet', () => {
@@ -220,5 +244,40 @@ describe('the log and the grants', () => {
     expect(WRITE_PRIVILEGES).not.toContain('SHOW VIEW');
     expect(WRITE_PRIVILEGES).toEqual(expect.arrayContaining(['INSERT', 'UPDATE', 'DELETE', 'DROP', 'TRIGGER', 'EVENT']));
     expect(onlyReads(WRITE_PRIVILEGES)).toBe(false);
+  });
+});
+
+describe('statement patterns on long input', () => {
+  // Every statement goes through these on the event loop that serves the whole app
+  const padded = (head: string, tail: string) => head + ' '.repeat(1 << 20) + tail;
+  const timed = (run: () => unknown) => { const t = performance.now(); run(); return performance.now() - t; };
+
+  it('reads a padded SET NAMES in linear time', () => {
+    const utf8 = statementDecoder(255);
+    for (const head of ['SET NAMES', 'SET NAMES =', 'SET CHARACTER SET', 'SET']) {
+      for (const tail of ['!', '=!', ';']) {
+        expect(timed(() => readStatement(Buffer.from(padded(head, tail)), utf8)), `${head}…${tail}`).toBeLessThan(250);
+      }
+    }
+  });
+
+  it('checks a padded KILL in linear time', () => {
+    for (const head of ['KILL 1', 'KILL QUERY 1 ;', ' KILL']) {
+      for (const tail of ['!', ';!', 'x']) {
+        expect(timed(() => KILL_RE.exec(padded(head, tail))), `${head}…${tail}`).toBeLessThan(250);
+      }
+    }
+  });
+
+  it('still matches what it matched before', () => {
+    expect(KILL_RE.exec('KILL 12')?.slice(1)).toEqual([undefined, '12']);
+    expect(KILL_RE.exec(' kill query 7 ; ')?.slice(1)).toEqual(['query ', '7']);
+    expect(KILL_RE.exec('KILL CONNECTION 3;')?.slice(1)).toEqual(['CONNECTION ', '3']);
+    expect(KILL_RE.test('KILL 1; SELECT 1')).toBe(false);
+    expect(KILL_RE.test('KILL 1 ;;')).toBe(false);
+    const utf8 = statementDecoder(255);
+    for (const sql of ['SET NAMES = latin1', 'SET NAMES TO latin1', "SET NAMES 'latin1'", 'set names=latin1', 'SET @@session.character_set_client=latin1']) {
+      expect(readStatement(Buffer.from(sql), utf8).next?.encoding, sql).toBe('windows-1252');
+    }
   });
 });

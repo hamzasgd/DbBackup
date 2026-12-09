@@ -361,7 +361,7 @@ const anAccount = (id: string, maxConnections = 5): GatewayAccount => {
 
 async function startGateway(over: Partial<GatewayOptions> & {
   account?: GatewayAccount; beforeOpen?: () => Promise<void>; target?: Partial<BackendTarget>;
-  db?: StandIn; onQuery?: (sql: string) => void;
+  db?: StandIn; onQuery?: (sql: string) => void; sessionStarted?: () => Promise<string>;
 } = {}) {
   const db = over.db ?? new StandInDatabase();
   const dbPort = await db.start();
@@ -373,6 +373,8 @@ async function startGateway(over: Partial<GatewayOptions> & {
   /** Wrong passwords that were actually checked (a login refused before that does not count) */
   const guesses: string[] = [];
   let sessions = 0;
+  /** The connections opened to the database */
+  const sockets: net.Socket[] = [];
   const gw = new GatewayServer({
     port: 0, host: '127.0.0.1', requireTls: false, secureContext: () => null, ...over,
     hooks: {
@@ -380,13 +382,14 @@ async function startGateway(over: Partial<GatewayOptions> & {
       openBackend: async () => {
         await over.beforeOpen?.();
         const socket = net.connect(dbPort, '127.0.0.1');
+        sockets.push(socket);
         await new Promise<void>((resolve, reject) => {
           socket.once('connect', () => resolve());
           socket.once('error', reject);
         });
         return { socket, user: 'dbb_stand_in', password: 'backend-password', release: () => {}, ...over.target };
       },
-      sessionStarted: async () => `session-${++sessions}`,
+      sessionStarted: over.sessionStarted ?? (async () => `session-${++sessions}`),
       query: (_s, _a, kind, sql) => {
         over.onQuery?.(sql);
         log.push({ kind, sql });
@@ -398,7 +401,7 @@ async function startGateway(over: Partial<GatewayOptions> & {
   });
   await gw.start();
   return {
-    gw, db, log, ended, errors, guesses, account, port: gw.port,
+    gw, db, log, ended, errors, guesses, account, sockets, port: gw.port,
     close: async () => { await gw.stop(); await db.stop(); },
   };
 }
@@ -642,6 +645,26 @@ describe('the gateway in front of a database', () => {
     expect(h.errors[0].what).toMatch(/^Could not reach the database \(reference [0-9a-f]{6}\)$/);
     expect(String((h.errors[0].error as Error).message)).toContain('10.0.0.5:3306');
     c.destroy();
+    await h.close();
+  });
+
+  it('closes the database connection and frees its tunnel when the session cannot be recorded', async () => {
+    let released = 0;
+    const h = await startGateway({
+      sessionStarted: async () => { throw new Error('invalid byte sequence for encoding "UTF8": 0x00'); },
+      target: { release: () => { released++; } },
+    });
+    for (let i = 0; i < 3; i++) {
+      const c = await Client.connect(h.port);
+      const reply = await c.login('ali', PASSWORD);
+      expect(reply?.payload[0]).toBe(0xff);
+      expect(reply?.payload.subarray(9).toString()).toMatch(/^The gateway could not start the session \(reference [0-9a-f]{6}\)/);
+      c.destroy();
+    }
+    expect(released).toBe(3);
+    expect(h.sockets).toHaveLength(3);
+    expect(h.sockets.every((s) => s.destroyed)).toBe(true);
+    expect(h.errors.map((e) => e.what)).toEqual(Array(3).fill(expect.stringMatching(/^Could not record the session/)));
     await h.close();
   });
 
