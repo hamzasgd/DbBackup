@@ -610,8 +610,10 @@ export class PostgreSQLEngine extends BaseEngine {
     try {
       // Every user schema, not only public. Tables are qualified by SCHEMA (the old
       // code used the database name as the schema, so every Postgres drill failed).
+      // Not other sessions' temporary tables (pg_temp_N): the restore's own helper table can
+      // still be listed while its session ends, then be gone before it is counted.
       const { rows: tables } = await client.query(
-        "SELECT schemaname, tablename FROM pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema') AND schemaname NOT LIKE 'pg_toast%'",
+        "SELECT schemaname, tablename FROM pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema') AND schemaname NOT LIKE 'pg\\_toast%' AND schemaname NOT LIKE 'pg\\_temp\\_%'",
       );
       let total = 0n;
       for (const t of tables as { schemaname: string; tablename: string }[]) {
