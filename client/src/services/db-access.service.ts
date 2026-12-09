@@ -38,6 +38,10 @@ export interface ClientSettings {
   password: string | null
   database: string
   ssl: string
+  /** The CA file to download and point the client at; null when the gateway's certificate cannot be verified */
+  sslCa: string | null
+  /** Why the client cannot verify the gateway's certificate */
+  sslNote: string | null
   url: string
   command: string
 }
@@ -75,6 +79,8 @@ export interface AccessInput {
 
 export const dbAccessApi = {
   status: () => api.get<{ success: boolean; data: GatewayStatus }>('/db-access/status'),
+  /** The root certificate that clients verify the gateway with (PEM) */
+  ca: () => api.get<string>('/db-access/status/ca', { responseType: 'text' }),
   list: () => api.get<{ success: boolean; data: { accesses: DbAccess[] } }>('/db-access'),
   tables: (connectionId: string, database?: string) =>
     api.get<{ success: boolean; data: { database: string; tables: string[] } }>('/db-access/tables', { params: { connectionId, database } }),

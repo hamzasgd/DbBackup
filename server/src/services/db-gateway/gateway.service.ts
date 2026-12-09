@@ -90,7 +90,31 @@ export interface GatewayStatus {
 
 // ── TLS certificate, read again when the files change (renewals)
 
-let tlsState: { context: tls.SecureContext; mtime: number; subject: string; validTo: string } | null = null;
+let tlsState: {
+  context: tls.SecureContext; mtime: number; subject: string; validTo: string;
+  /** The server certificate, to check the host name clients are told to use */
+  leaf: crypto.X509Certificate;
+  /** The root the chain ends at, as PEM: what a client needs to verify the gateway (null: none found) */
+  caPem: string | null;
+} | null = null;
+
+/**
+ * The root a certificate chain ends at: its own last certificate when that one is self-signed, or else the
+ * public root (Node's bundled Mozilla list) that issued it, as for Let's Encrypt, whose fullchain.pem stops
+ * at the intermediate. MySQL clients verify only with a CA file they are given (`--ssl-ca`), never with the
+ * system's list, so this is what they are offered to download.
+ */
+export function chainRoot(chainPem: string): string | null {
+  const pems = chainPem.match(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g) ?? [];
+  if (pems.length === 0) return null;
+  const last = new crypto.X509Certificate(pems[pems.length - 1]);
+  if (last.checkIssued(last) && last.verify(last.publicKey)) return `${pems[pems.length - 1]}\n`;
+  for (const pem of tls.rootCertificates) {
+    const root = new crypto.X509Certificate(pem);
+    if (last.checkIssued(root) && last.verify(root.publicKey)) return `${pem}\n`;
+  }
+  return null;
+}
 let tlsError: string | null = null;
 
 function loadTls(cfg: GatewayConfig): tls.SecureContext | null {
@@ -110,6 +134,8 @@ function loadTls(cfg: GatewayConfig): tls.SecureContext | null {
       mtime,
       subject: x509.subject.replace(/\n/g, ', '),
       validTo: new Date(x509.validTo).toISOString(),
+      leaf: x509,
+      caPem: chainRoot(cert.toString('utf8')),
     };
     tlsError = null;
     logger.info(`DB gateway: TLS certificate loaded (${sanitizeForLog(tlsState.subject)}, valid until ${tlsState.validTo})`);
@@ -517,6 +543,19 @@ export function getGatewayStatus(): GatewayStatus {
     status.tls = { configured: !!tlsState, subject: tlsState?.subject ?? null, validTo: tlsState?.validTo ?? null, error: tlsError };
   }
   return status;
+}
+
+/**
+ * What a client needs to verify the gateway's certificate: the root to trust, and whether the host name
+ * clients are told to use is one the certificate is for. Null when the gateway has no certificate.
+ */
+export function gatewayTrust(): { caPem: string | null; hostMatches: boolean } | null {
+  const cfg = gatewayConfig();
+  loadTls(cfg);
+  if (!tlsState) return null;
+  const host = getGatewayStatus().publicHost ?? cfg.publicHost;
+  const hostMatches = !!host && (net.isIP(host) ? tlsState.leaf.checkIP(host) : tlsState.leaf.checkHost(host)) !== undefined;
+  return { caPem: tlsState.caPem, hostMatches };
 }
 
 export function closeAccessSessions(accessId: string, reason: string): number {

@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Copy, KeyRound, Pencil, Plug, Plus, Power, Trash2, XCircle,
+  AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Copy, Download, KeyRound, Pencil, Plug, Plus, Power, Trash2, XCircle,
 } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/Card'
 import { Button } from '../../components/ui/Button'
@@ -72,9 +72,25 @@ function CopyField({ label, value, secret }: { label: string; value: string; sec
   )
 }
 
+/** Saves the gateway's root certificate, for clients to verify the gateway with */
+async function downloadCa(fileName: string) {
+  try {
+    const { data } = await dbAccessApi.ca()
+    const url = URL.createObjectURL(new Blob([data], { type: 'application/x-pem-file' }))
+    const a = document.createElement('a')
+    a.href = url
+    a.download = fileName
+    a.click()
+    URL.revokeObjectURL(url)
+  } catch (e) {
+    toast.error(getApiErrorMessage(e))
+  }
+}
+
 /** The login, shown once after it is created or its password is changed */
 function SettingsModal({ settings, onClose }: { settings: ClientSettings | null; onClose: () => void }) {
   if (!settings) return null
+  const ca = settings.sslCa
   return (
     <Modal open onClose={onClose} title="Login details" className="max-w-xl">
       <div className="space-y-4">
@@ -88,12 +104,35 @@ function SettingsModal({ settings, onClose }: { settings: ClientSettings | null;
           {settings.password && <CopyField label="Password" value={settings.password} secret />}
           <CopyField label="Database" value={settings.database} />
           <CopyField label="SSL" value={settings.ssl} />
+          {ca && (
+            <div className="flex items-center gap-2 text-sm">
+              <span className="w-24 shrink-0 text-gray-500">CA file</span>
+              <code className="flex-1 min-w-0 truncate rounded bg-gray-50 border border-gray-200 px-2 py-1 text-gray-900">{ca}</code>
+              <Button variant="ghost" size="sm" className="p-1.5" title="Download the CA file" onClick={() => downloadCa(ca)}>
+                <Download className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+          )}
         </div>
-        <div className="text-xs text-gray-600 space-y-1.5">
-          <p><b>DBeaver:</b> New connection → MySQL. Main tab: host, port, user, password. SSL tab: tick <i>Use SSL</i> and <i>Require SSL</i>. No SSH tab needed.</p>
-          <p><b>DbGate:</b> New connection → MySQL. Fill in host, port, user, password; on the SSL tab tick <i>Use SSL</i>.</p>
-          <p><b>Command line:</b> <code className="break-all">{settings.command}</code></p>
-        </div>
+        {ca ? (
+          <div className="text-xs text-gray-600 space-y-1.5">
+            <p>Send the CA file along with the login. With it the client checks that it is really talking to this DbBackup, so the password cannot be caught by anyone in between.</p>
+            <p><b>DBeaver:</b> New connection → MySQL. Main tab: host, port, user, password. SSL tab: tick <i>Use SSL</i>, <i>Require SSL</i> and <i>Verify server certificate</i>, and choose {ca} as the CA certificate. No SSH tab needed.</p>
+            <p><b>DbGate:</b> New connection → MySQL. Fill in host, port, user, password; on the SSL tab tick <i>Use SSL</i>, choose {ca} as the CA file and tick <i>Reject unauthorized</i>.</p>
+            <p><b>Command line</b> (run where {ca} is saved): <code className="break-all">{settings.command}</code></p>
+          </div>
+        ) : (
+          <div className="text-xs text-gray-600 space-y-1.5">
+            {settings.sslNote && (
+              <p className="text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                The connection is encrypted, but clients cannot check the gateway&apos;s certificate: {settings.sslNote}
+              </p>
+            )}
+            <p><b>DBeaver:</b> New connection → MySQL. Main tab: host, port, user, password. SSL tab: tick <i>Use SSL</i> and <i>Require SSL</i>. No SSH tab needed.</p>
+            <p><b>DbGate:</b> New connection → MySQL. Fill in host, port, user, password; on the SSL tab tick <i>Use SSL</i>.</p>
+            <p><b>Command line:</b> <code className="break-all">{settings.command}</code></p>
+          </div>
+        )}
         {settings.password && <CopyField label="URL" value={settings.url} secret />}
         <div className="flex justify-end"><Button onClick={onClose}>Done</Button></div>
       </div>
