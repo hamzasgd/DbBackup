@@ -462,6 +462,14 @@ database, like a small [Teleport](https://goteleport.com/docs/enroll-resources/d
   only, or only some tables) and logs in as it, through the connection's SSH tunnel when it has one.
   The rights are enforced by the database itself; the gateway also refuses switching users,
   replication and server commands, and does not allow `LOAD DATA LOCAL`.
+- The person cannot give that database user a password of their own. On MySQL 8.0.13 and later it
+  is created with `PASSWORD REQUIRE CURRENT`, so the database refuses every way of asking (they
+  never know the current one). MariaDB and older MySQL have no such setting: there the gateway
+  refuses `SET PASSWORD`, `ALTER USER` and `RENAME USER` wherever it can see them (after comments,
+  in any statement of a query, in stored programs, in `PREPARE` and in prepared statements), but a
+  statement put together at run time from variables gets past it. Such a password only works from
+  the address DbBackup connects from, stops working while the access is off, and is replaced when
+  the access is turned on again or gets a new password.
 - The text of every query and prepared statement they send is logged with the session (who, from
   where, which client), read in the character set the session uses, with the values sent for a
   prepared statement (as bytes), the commands that change the session, and the database a login
@@ -472,14 +480,25 @@ database, like a small [Teleport](https://goteleport.com/docs/enroll-resources/d
   sessions at once, also for a login still in progress. Removing it also drops its database user,
   so a connection with accesses on it cannot be deleted until they are removed. Suspending an
   account ends the access it gave.
+- While an access is off (turned off, past its end date, or its owner suspended), its database
+  user is locked (`ACCOUNT LOCK`), loses all its rights, and its connections to the database are
+  ended. Its scheduled events are turned off, keeping it as their definer. Turned on again, it gets
+  its rights back, a new password, and the events DbBackup turned off (not ones the person turned
+  off). End dates, suspensions and changes DbBackup could not make at once (the database was
+  unreachable) are applied within 30 seconds, and retried every 5 minutes, also with the gateway
+  itself off.
 - Write rights cannot be given on a write-protected connection, nor on the target of a running live
   sync (anything written there would be overwritten). When protection or a live sync is turned on
-  later, accesses with write rights pause (within 30 seconds) until it is off again.
+  later, accesses with write rights pause until it is off again: the database user keeps only its
+  read rights and is locked, and its events are turned off.
 - A whole-database grant covers that database only. In MySQL's `GRANT ... ON db.*`, `_` and `%` are
   wildcards, so DbBackup escapes them: `shop_db` does not also cover `shop-db`.
 - With the "Everything in this database" preset, views, triggers, routines and events a person creates
-  keep their database user as their definer. After the access is removed these stop working
-  ("definer does not exist") until they are changed or removed on the database.
+  keep their database user as their definer, and run with its rights. While the access is off or
+  paused they stop working (the user has no rights then), and after it is removed they fail with
+  "definer does not exist", until they are changed or removed on the database. For a trigger that
+  means the statements that set it off fail as well: turning off such an access says which
+  triggers it has.
 - The connection's database user must be allowed to create users and to give the chosen rights
   (`CREATE USER` and the rights `WITH GRANT OPTION`, e.g. `root`).
 

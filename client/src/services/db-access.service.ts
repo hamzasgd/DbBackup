@@ -81,7 +81,7 @@ export const dbAccessApi = {
   create: (data: AccessInput) =>
     api.post<{ success: boolean; data: { access: DbAccess; settings: ClientSettings } }>('/db-access', data),
   update: (id: string, data: Partial<Omit<AccessInput, 'connectionId' | 'username' | 'database'>> & { enabled?: boolean }) =>
-    api.patch<{ success: boolean; data: { access: DbAccess } }>(`/db-access/${id}`, data),
+    api.patch<{ success: boolean; data: { access: DbAccess; warning?: string | null } }>(`/db-access/${id}`, data),
   resetPassword: (id: string) => api.post<{ success: boolean; data: { settings: ClientSettings } }>(`/db-access/${id}/password`),
   remove: (id: string, force = false) =>
     api.delete<{ success: boolean; data: { warning: string | null } }>(`/db-access/${id}`, { params: force ? { force: 'true' } : {} }),

@@ -8,7 +8,7 @@ import tls from 'tls';
 import mysql2 from 'mysql2/promise';
 import { GatewayServer, GatewayAccount, QueryKind } from '../../services/db-gateway/server';
 import { passwordHashes, randomPassword } from '../../services/db-gateway/protocol';
-import { createBackendUser, dropBackendUser, updateBackendUser } from '../../services/db-gateway/provision';
+import { PRESETS, createBackendUser, dropBackendUser, setBackendState, updateBackendUser } from '../../services/db-gateway/provision';
 import { MARIADB, uniq, tmpDir, myAdmin, engineConfig } from './helpers';
 
 /**
@@ -213,6 +213,84 @@ describe.skipIf(!MARIADB)('Database gateway: the database users behind accesses'
 
     await dropBackendUser(config(), u.user, u.host);
     await expect(login(u.user, u.password)).rejects.toMatchObject({ errno: 1045 });
+  });
+
+  const grantsOf = async (u: { user: string; host: string }) => myAdmin(async (c) => {
+    const [rows] = await c.query<mysql2.RowDataPacket[]>('SHOW GRANTS FOR ?@?', [u.user, u.host]);
+    // MariaDB shows the password's hash with them; it changes when the user gets a new password
+    return rows.map((r) => String(Object.values(r)[0]).replace(/ IDENTIFIED BY PASSWORD '[^']*'/, '')).join('\n');
+  });
+  const eventsOf = async (u: { user: string; host: string }) => myAdmin(async (c) => {
+    const [rows] = await c.query<mysql2.RowDataPacket[]>(
+      'SELECT EVENT_NAME AS n, STATUS AS s, DEFINER AS d FROM information_schema.EVENTS WHERE EVENT_SCHEMA = ? ORDER BY EVENT_NAME', [db]);
+    return rows.filter((r) => String(r.d) === `${u.user}@${u.host}`).map((r) => `${r.n}:${r.s}`);
+  });
+
+  it('makes the user so that it cannot set its own password, where the database allows that', async () => {
+    const version = await myAdmin(async (c) => String((await c.query<mysql2.RowDataPacket[]>('SELECT VERSION() AS v'))[0][0].v));
+    const [major, minor, patch] = version.split(/[.-]/).map((x) => parseInt(x, 10));
+    // MariaDB and MySQL before 8.0.13 have no PASSWORD REQUIRE CURRENT: there the gateway refuses what it can see
+    if (/mariadb/i.test(version) || major < 8 || (major === 8 && minor === 0 && patch < 13)) return;
+    const u = await createBackendUser(config(), { database: db, tables: [], privileges: PRESETS.full, maxConnections: 2 });
+    const c = await login(u.user, u.password);
+    for (const sql of [
+      "SET PASSWORD = 'known-1'", "ALTER USER IF EXISTS USER() IDENTIFIED BY 'known-2'",
+      `ALTER USER '${u.user}'@'${u.host}' IDENTIFIED BY 'known-3'`,
+    ]) {
+      await expect(c.query(sql)).rejects.toMatchObject({ errno: 3892 });
+    }
+    await expect(c.execute("ALTER USER CURRENT_USER() IDENTIFIED BY 'known-4'")).rejects.toMatchObject({ errno: 3892 });
+    c.destroy();
+    for (const pw of ['known-1', 'known-2', 'known-3', 'known-4']) await expect(login(u.user, pw)).rejects.toMatchObject({ errno: 1045 });
+    (await login(u.user, u.password)).destroy();
+    await dropBackendUser(config(), u.user, u.host);
+  });
+
+  it('locks the user, takes its rights and turns its events off while the access is off, and gives them back', async () => {
+    const g = { database: db, tables: [], privileges: PRESETS.full, maxConnections: 2 };
+    const u = await createBackendUser(config(), g);
+    const c = await login(u.user, u.password);
+    await c.query('CREATE TABLE ticks (id INT AUTO_INCREMENT PRIMARY KEY)');
+    await c.query('CREATE EVENT tick ON SCHEDULE EVERY 1 MINUTE DO INSERT INTO ticks () VALUES ()');
+    // One the person turned off themselves stays off
+    await c.query('CREATE EVENT idle ON SCHEDULE EVERY 1 HOUR DISABLE DO DELETE FROM ticks');
+    // MySQL refuses it unless log_bin_trust_function_creators is on (or binary logging is off)
+    const trigger = await c.query('CREATE TRIGGER ticks_bi BEFORE INSERT ON ticks FOR EACH ROW SET NEW.id = NEW.id').then(() => true, () => false);
+    const before = await grantsOf(u);
+    expect(await eventsOf(u)).toEqual(['idle:DISABLED', 'tick:ENABLED']);
+
+    const off = await setBackendState(config(), u, g, 'OFF');
+    // Its open session ends, and it cannot log in again
+    await expect(c.query('SELECT 1')).rejects.toThrow();
+    c.destroy();
+    await expect(login(u.user, u.password)).rejects.toMatchObject({ errno: expect.any(Number) });
+    expect(await grantsOf(u)).not.toMatch(/INSERT|EVENT|SELECT/);
+    // Turned off with its definer kept: changed without naming it, the database would make DbBackup's user the definer
+    expect(await eventsOf(u)).toEqual(['idle:DISABLED', 'tick:DISABLED']);
+    expect(off.pausedEvents).toEqual([JSON.stringify([db, 'tick'])]);
+    // Reported, since what sets it off now fails
+    expect(off.triggers).toEqual(trigger ? [`${db}.ticks.ticks_bi`] : []);
+    if (trigger) await expect(myAdmin((a) => a.query(`INSERT INTO \`${db}\`.ticks () VALUES ()`))).rejects.toMatchObject({ errno: 1142 });
+
+    const paused = await setBackendState(config(), u, g, 'PAUSED', { pausedEvents: off.pausedEvents });
+    expect(await grantsOf(u)).toMatch(/GRANT SELECT, SHOW VIEW ON/);
+    expect(await grantsOf(u)).not.toMatch(/INSERT/);
+    expect(paused.pausedEvents).toEqual(off.pausedEvents);
+
+    const on = await setBackendState(config(), u, g, 'ACTIVE', { pausedEvents: paused.pausedEvents, rotate: true });
+    expect(on.password).toBeTruthy();
+    expect(await grantsOf(u)).toBe(before);
+    expect(await eventsOf(u)).toEqual(['idle:DISABLED', 'tick:ENABLED']);
+    // A new password: an old one, whoever knows it, no longer works
+    await expect(login(u.user, u.password)).rejects.toMatchObject({ errno: 1045 });
+    const again = await login(u.user, on.password!);
+    await again.query('INSERT INTO ticks () VALUES ()');
+    again.destroy();
+    await myAdmin((c2) => c2.query(`DROP EVENT IF EXISTS \`${db}\`.tick, \`${db}\`.idle`).catch(async () => {
+      await c2.query(`DROP EVENT IF EXISTS \`${db}\`.tick`);
+      await c2.query(`DROP EVENT IF EXISTS \`${db}\`.idle`);
+    }));
+    await dropBackendUser(config(), u.user, u.host);
   });
 
   it('keeps a whole-database grant to that database', async () => {

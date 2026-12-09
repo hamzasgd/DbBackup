@@ -13,6 +13,7 @@ import { getHeartbeatSummary } from '../services/heartbeat.service';
 import { toEngineConfig } from '../services/engines/connection-config';
 import { assertDestinationAllowed } from '../services/engines/destination-policy';
 import { isTlsUnverified } from '../services/engines/tls';
+import { syncBackendUsers } from '../services/db-gateway/gateway.service';
 
 function encryptConnection(data: {
   host: string; username: string; password: string; database: string;
@@ -188,6 +189,9 @@ export async function updateConnection(req: AuthRequest, res: Response, next: Ne
       connectionId: updated.id, name,
       ...(updated.writeProtected !== existing.writeProtected ? { writeProtected: updated.writeProtected } : {}),
     }, req.ip);
+
+    // Accesses with write rights pause, or come back, with the database user behind them
+    if (updated.writeProtected !== existing.writeProtected) void syncBackendUsers({ connectionId: updated.id });
 
     res.json({ success: true, data: decryptConnection(updated as Record<string, unknown>) });
   } catch (err) { next(err); }

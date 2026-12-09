@@ -713,12 +713,21 @@ describe('the gateway in front of a database', () => {
   it('does not let a person change the password of the database user behind their access', async () => {
     const h = await startGateway();
     const c = await loggedIn(h.port);
-    for (const sql of ["SET PASSWORD = 'x'", 'ALTER USER USER() IDENTIFIED BY \'x\'', 'rename user CURRENT_USER to \'a\'@\'%\'']) {
+    const forms = [
+      "SET PASSWORD = 'x'", 'ALTER USER USER() IDENTIFIED BY \'x\'', 'rename user CURRENT_USER to \'a\'@\'%\'',
+      "ALTER USER IF EXISTS USER() IDENTIFIED BY 'x'", "ALTER USER 'dbb_0a1b2c3d4e5f'@'10.0.0.5' IDENTIFIED BY 'x'",
+      "/* x */ SET PASSWORD = 'x'", "-- x\nSET PASSWORD = 'x'", "/*!80000 SET PASSWORD = 'x' */", "SET/**/PASSWORD = 'x'",
+      "DO 1; SET PASSWORD = 'x'", "PREPARE s FROM 'ALTER USER USER() IDENTIFIED BY ''x'''",
+    ];
+    for (const sql of forms) {
       c.send(0, query(sql));
       expect((await c.next())?.payload[0]).toBe(0xff);
     }
+    // The same in a statement to prepare (COM_STMT_PREPARE)
+    c.send(0, Buffer.concat([Buffer.from([COM.STMT_PREPARE]), Buffer.from("ALTER USER CURRENT_USER() IDENTIFIED BY 'x'")]));
+    expect((await c.next())?.payload[0]).toBe(0xff);
     expect(h.db.commands).toEqual([]);
-    expect(h.log.map((l) => l.kind)).toEqual(['BLOCKED', 'BLOCKED', 'BLOCKED']);
+    expect(h.log.map((l) => l.kind)).toEqual(Array(forms.length + 1).fill('BLOCKED'));
     // A statement that only talks about it goes through
     c.send(0, query("SELECT 'SET PASSWORD' AS s"));
     expect((await c.next())?.payload[0]).toBe(0x00);

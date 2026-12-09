@@ -5,7 +5,7 @@ import { AppError } from '../middleware/errorHandler';
 import { logAuditReq } from '../services/audit.service';
 import { getQuotaUsage } from '../services/quota.service';
 import { decryptIfPresent } from '../services/crypto.service';
-import { closeUserAccessSessions } from '../services/db-gateway/gateway.service';
+import { closeUserAccessSessions, syncBackendUsers } from '../services/db-gateway/gateway.service';
 import { logger } from '../config/logger';
 
 /** All handlers sit behind `authenticate` + `requireAdmin`. */
@@ -244,6 +244,9 @@ export async function setUserStatus(req: AuthRequest, res: Response, next: NextF
       // also refuses new ones, and its sweep ends any left within half a minute)
       await closeUserAccessSessions(targetId, 'The account that gave this access was suspended')
         .catch((err) => logger.warn(`Could not end database access sessions of suspended user ${target.id}:`, err));
+    } else {
+      // The database users behind its accesses get their rights back
+      void syncBackendUsers({ userId: targetId });
     }
 
     await logAuditReq(req, req.user!.userId, isActive ? 'ADMIN_REACTIVATE' : 'ADMIN_SUSPEND', 'user', {

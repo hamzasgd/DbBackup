@@ -803,6 +803,11 @@ model DbAccess {
   backendHost     String
   /// Encrypted
   backendPassword String
+  /// What the database user may do now: ACTIVE, PAUSED (read rights only, locked) or OFF (no rights, locked).
+  /// Null: made before DbBackup kept track; set on the next sync
+  backendState    String?
+  /// Its scheduled events DbBackup turned off with it, to turn on again with it (JSON [schema, name])
+  pausedEvents    String[]          @default([])
   lastUsedAt      DateTime?
   createdAt       DateTime          @default(now())
   updatedAt       DateTime          @updatedAt

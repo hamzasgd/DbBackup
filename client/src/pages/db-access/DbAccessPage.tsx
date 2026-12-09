@@ -350,7 +350,11 @@ function AccessRow({ a, status, onEdit, onSettings }: { a: DbAccess; status?: Ga
   const refresh = () => qc.invalidateQueries({ queryKey: ['db-access'] })
   const toggle = useMutation({
     mutationFn: () => dbAccessApi.update(a.id, { enabled: !a.enabled }),
-    onSuccess: () => { refresh(); toast.success(a.enabled ? 'Access turned off; open sessions were ended' : 'Access turned on') },
+    onSuccess: (r) => {
+      refresh()
+      if (r.data.data.warning) toast.error(r.data.data.warning)
+      else toast.success(a.enabled ? 'Access turned off; open sessions were ended' : 'Access turned on')
+    },
     onError: (e: unknown) => toast.error(getApiErrorMessage(e, 'Could not change it')),
   })
   const password = useMutation({

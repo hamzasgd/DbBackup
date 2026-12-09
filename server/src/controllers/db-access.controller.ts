@@ -2,6 +2,7 @@ import { Response, NextFunction } from 'express';
 import type { DbAccess } from '@prisma/client';
 import { prisma } from '../config/database';
 import { AppError } from '../middleware/errorHandler';
+import { logger } from '../config/logger';
 import { AuthRequest } from '../middleware/auth.middleware';
 import { logAuditReq } from '../services/audit.service';
 import { encrypt } from '../services/crypto.service';
@@ -9,10 +10,10 @@ import { toEngineConfig } from '../services/engines/connection-config';
 import { passwordHashes, randomPassword, shellQuote } from '../services/db-gateway/protocol';
 import {
   PRESETS, ProvisionError, createBackendUser, dropBackendUser, listTables, normalizePrivileges, onlyReads,
-  updateBackendUser, DATABASE_PRIVILEGES, TABLE_PRIVILEGES,
+  wantedBackendState, DATABASE_PRIVILEGES, TABLE_PRIVILEGES,
 } from '../services/db-gateway/provision';
 import {
-  activeSessionCount, closeAccessSessions, closeGatewaySession, gatewayConfig, getGatewayStatus,
+  activeSessionCount, closeAccessSessions, closeGatewaySession, gatewayConfig, getGatewayStatus, syncBackendUser,
 } from '../services/db-gateway/gateway.service';
 
 const SUPPORTED = new Set(['MYSQL', 'MARIADB']);
@@ -164,7 +165,7 @@ export async function createAccess(req: AuthRequest, res: Response, next: NextFu
         data: {
           userId, connectionId: conn.id, name: body.name, username, hashNative: h.native, hashSha2: h.sha2,
           database, tables, privileges, maxConnections, expiresAt,
-          backendUser: backend.user, backendHost: backend.host, backendPassword: encrypt(backend.password),
+          backendUser: backend.user, backendHost: backend.host, backendPassword: encrypt(backend.password), backendState: 'ACTIVE',
         },
         include: { connection: { select: { name: true, type: true } } },
       });
@@ -189,22 +190,43 @@ export async function updateAccess(req: AuthRequest, res: Response, next: NextFu
     }
     const maxConnections = body.maxConnections ?? a.maxConnections;
     const rightsChanged = privileges.join() !== a.privileges.join() || tables.join('\n') !== a.tables.join('\n') || maxConnections !== a.maxConnections;
-    if (rightsChanged) {
-      await assertWritesAllowed(a.connection, privileges);
-      await updateBackendUser(await toEngineConfig(a.connection), a.backendUser, a.backendHost, { database: a.database, tables, privileges, maxConnections }).catch(provisionFailed);
-    }
+    if (rightsChanged) await assertWritesAllowed(a.connection, privileges);
     const expiresAt = body.expiresAt === undefined ? a.expiresAt : body.expiresAt ? new Date(body.expiresAt) : null;
-    const updated = await prisma.dbAccess.update({
-      where: { id: a.id },
-      data: { name: body.name ?? a.name, tables, privileges, maxConnections, expiresAt, enabled: body.enabled ?? a.enabled },
-      include: { connection: { select: { name: true, type: true } } },
-    });
+    const data = { name: body.name ?? a.name, tables, privileges, maxConnections, expiresAt, enabled: body.enabled ?? a.enabled };
+    const live = await prisma.liveSync.findFirst({ where: { targetConnectionId: a.connectionId, enabled: true }, select: { id: true } });
+    const usable = wantedBackendState({ ...data, user: { isActive: true }, connection: { writeProtected: a.connection.writeProtected, liveSyncsAsTarget: live ? [live] : [] } }) === 'ACTIVE';
+    const previous = { tables: a.tables, privileges: a.privileges, maxConnections: a.maxConnections, expiresAt: a.expiresAt, enabled: a.enabled };
+    let updated = await prisma.dbAccess.update({ where: { id: a.id }, data, include: { connection: { select: { name: true, type: true } } } });
+    let warning: string | null = null;
     // Open sessions keep the rights they logged in with: end them so the change applies at once
-    if (rightsChanged || updated.enabled === false || (expiresAt && expiresAt.getTime() <= Date.now())) {
+    if (rightsChanged || !usable) {
       closeAccessSessions(a.id, updated.enabled ? 'The access was changed: connect again' : 'The access was turned off');
     }
-    await logAuditReq(req, req.user!.userId, 'UPDATE', 'db_access', { id: a.id, username: a.username, ...body });
-    res.json({ success: true, data: { access: view(updated) } });
+    // (One set up before DbBackup kept track of this, null, is brought up to date by the sweep)
+    if (usable && (rightsChanged || (a.backendState !== null && a.backendState !== 'ACTIVE'))) {
+      // Usable again, or other rights: the database user gets them now, or nothing changes
+      try {
+        await syncBackendUser(a.id, { force: true });
+      } catch (e) {
+        updated = await prisma.dbAccess.update({ where: { id: a.id }, data: previous, include: { connection: { select: { name: true, type: true } } } });
+        provisionFailed(e);
+      }
+    } else if (!usable) {
+      // Turned off (or past its end date): saved first, so that the gateway refuses it whatever happens next. Then
+      // its database user is locked and loses its rights, so events and triggers made with it stop as well
+      try {
+        // Other rights on a paused access change what it keeps meanwhile
+        const r = await syncBackendUser(a.id, { force: rightsChanged });
+        if (r?.triggers.length) {
+          warning = `The access is off. Its database user ${a.backendUser} made triggers (${r.triggers.slice(0, 5).join(', ')}${r.triggers.length > 5 ? ', ...' : ''}); ` +
+            'they run with its rights, so the statements that set them off fail until you remove them or turn the access on again.';
+        }
+      } catch (e) {
+        warning = `The access is off, but its database user ${a.backendUser} could not be locked yet: ${(e as Error).message}. DbBackup tries again every few minutes.`;
+      }
+    }
+    await logAuditReq(req, req.user!.userId, 'UPDATE', 'db_access', { id: a.id, username: a.username, ...body, ...(warning ? { warning } : {}) });
+    res.json({ success: true, data: { access: view(updated), warning } });
   } catch (err) { next(err); }
 }
 
@@ -216,6 +238,12 @@ export async function resetAccessPassword(req: AuthRequest, res: Response, next:
     const h = passwordHashes(password);
     await prisma.dbAccess.update({ where: { id: a.id }, data: { hashNative: h.native, hashSha2: h.sha2 } });
     closeAccessSessions(a.id, 'The password was changed');
+    // The database user gets a new password as well (while the access is off, it gets one when turned on again)
+    if (a.backendState === 'ACTIVE') {
+      await syncBackendUser(a.id, { rotate: true }).catch((e) => {
+        logger.warn(`DB gateway: could not give the database user of access ${a.id} a new password: ${(e as Error).message}`);
+      });
+    }
     await logAuditReq(req, req.user!.userId, 'UPDATE', 'db_access', { id: a.id, username: a.username, passwordReset: true });
     res.json({ success: true, data: { settings: clientSettings(a, password) } });
   } catch (err) { next(err); }
