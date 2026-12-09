@@ -25,7 +25,9 @@ describe('config bundle', { timeout: 120_000 }, () => {
   let other: string;
 
   beforeEach(async () => {
-    owner = (await prisma.user.create({ data: { email: `b-own-${Date.now()}@example.com`, name: 'O', passwordHash: 'h' } })).id;
+    // The install owner is the oldest account. Created one after the other, both can get the same
+    // millisecond, and the tie would go by random id: give the owner a clearly earlier one
+    owner = (await prisma.user.create({ data: { email: `b-own-${Date.now()}@example.com`, name: 'O', passwordHash: 'h', createdAt: new Date(Date.now() - 60_000) } })).id;
     other = (await prisma.user.create({ data: { email: `b-usr-${Date.now()}@example.com`, name: 'U', passwordHash: 'h' } })).id;
   });
 
