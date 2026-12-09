@@ -328,9 +328,27 @@ export async function listAccessSessions(req: AuthRequest, res: Response, next: 
       prisma.dbAccessSession.findMany({ where: { accessId: a.id }, orderBy: { startedAt: 'desc' }, take: limit }),
       prisma.dbAccessSession.count({ where: { accessId: a.id } }),
     ]);
+    // The count is saved when a session ends; for one still open, count what it has logged so far
+    // (the kinds the gateway counts as queries)
+    const open = rows.filter((s) => !s.endedAt).map((s) => s.id);
+    const live = open.length
+      ? new Map((await prisma.dbAccessQuery.groupBy({
+        by: ['sessionId'],
+        where: { sessionId: { in: open }, kind: { in: ['QUERY', 'PREPARE', 'EXECUTE', 'COMMAND'] } },
+        _count: { _all: true },
+      })).map((g) => [g.sessionId, g._count._all]))
+      : new Map<string, number>();
     res.json({
       success: true,
-      data: { sessions: rows.map((s) => ({ ...s, bytesIn: Number(s.bytesIn), bytesOut: Number(s.bytesOut) })), total },
+      data: {
+        sessions: rows.map((s) => ({
+          ...s,
+          queries: s.endedAt ? s.queries : (live.get(s.id) ?? 0),
+          bytesIn: Number(s.bytesIn),
+          bytesOut: Number(s.bytesOut),
+        })),
+        total,
+      },
     });
   } catch (err) { next(err); }
 }
