@@ -83,7 +83,7 @@ async function downloadCa(fileName: string) {
     a.click()
     URL.revokeObjectURL(url)
   } catch (e) {
-    toast.error(getApiErrorMessage(e))
+    toast.error(getApiErrorMessage(e, 'Could not download the CA certificate'))
   }
 }
 
