@@ -123,8 +123,11 @@ export function failureKey(ip: string): string {
  */
 export class AccessUnavailable extends Error {}
 
-/** "KILL [QUERY|CONNECTION] <id>", with the id the gateway gave the session */
-const KILL_RE = /^\s*KILL\s+(QUERY\s+|CONNECTION\s+)?(\d+)\s*;?\s*$/i;
+/**
+ * "KILL [QUERY|CONNECTION] <id>", with the id the gateway gave the session. Run on every statement in full:
+ * no two `\s*` may sit side by side around an optional token, or long runs of spaces backtrack in O(n²)
+ */
+export const KILL_RE = /^\s*KILL\s+(QUERY\s+|CONNECTION\s+)?(\d+)(?:\s*;)?\s*$/i;
 
 export class GatewayServer {
   private server: net.Server | null = null;
@@ -401,7 +404,9 @@ export class GatewayServer {
           return refuse(2003, 'HY000',
             `The gateway could not reach the database (reference ${this.report('Could not reach the database', e)}). Try again in a moment.`);
         }
-        const clientProgram = hello.attrs.program_name ?? hello.attrs._client_name ?? null;
+        // Whatever the client calls itself: no control characters (a zero byte is refused by the session log)
+        const named = hello.attrs.program_name ?? hello.attrs._client_name;
+        const clientProgram = named ? named.replace(/[\u0000-\u001f\u007f]/g, '') || null : null;
         let backend;
         try {
           backend = await loginBackend(target.socket, {
@@ -431,31 +436,43 @@ export class GatewayServer {
             : `The gateway could not log in to the database (reference ${reference}). Tell whoever gave you this access.`);
         }
 
-        // The access may have been turned off, changed or removed while the database was logging in: then there is no session
-        let sessionId = '';
-        let why = ended();
-        if (!why) {
-          sessionId = await this.o.hooks.sessionStarted({ accountId: account.id, clientIp: ip, clientProgram, serverVersion: backend.serverVersion });
-          why = ended();
-          if (why) this.o.hooks.sessionEnded(sessionId, { bytesIn: 0, bytesOut: 0, queries: 0, error: why });
-        }
-        if (why) {
-          backend.stream.destroy();
-          target.release();
-          return refuse(ER_ACCESS_DENIED, '28000', `${why}: connect again`);
-        }
-        // A database other than the access's own, picked in the login packet, is a change of session like any other
-        const database = hello.database || account.database;
-        if (database !== account.database) this.o.hooks.query(sessionId, account.id, 'USE', `USE ${database}`);
+        // Until the relay owns them, the database connection and the tunnel under it are closed here whatever
+        // goes wrong: left open, each one counts against the access's own limit at the database
+        let relayed = false;
+        try {
+          // The access may have been turned off, changed or removed while the database was logging in: then there is no session
+          let sessionId = '';
+          let why = ended();
+          if (!why) {
+            try {
+              sessionId = await this.o.hooks.sessionStarted({ accountId: account.id, clientIp: ip, clientProgram, serverVersion: backend.serverVersion });
+            } catch (e) {
+              return refuse(2013, 'HY000',
+                `The gateway could not start the session (reference ${this.report('Could not record the session', e)}). Try again in a moment.`);
+            }
+            why = ended();
+            if (why) this.o.hooks.sessionEnded(sessionId, { bytesIn: 0, bytesOut: 0, queries: 0, error: why });
+          }
+          if (why) return refuse(ER_ACCESS_DENIED, '28000', `${why}: connect again`);
+          // A database other than the access's own, picked in the login packet, is a change of session like any other
+          const database = hello.database || account.database;
+          if (database !== account.database) this.o.hooks.query(sessionId, account.id, 'USE', `USE ${database}`);
 
-        send(backend.ok);
-        const clientLeft = ch.detach();
-        // From here on the session ends this connection itself
-        this.pending.delete(sock);
-        this.relay({
-          gatewayId, sessionId, account, charset: hello.charset, client: stream, backend: backend.stream, backendThreadId: backend.threadId,
-          clientLeft, backendLeft: backend.leftover, release: target.release,
-        });
+          send(backend.ok);
+          const clientLeft = ch.detach();
+          // From here on the session ends this connection itself
+          this.pending.delete(sock);
+          relayed = true;
+          this.relay({
+            gatewayId, sessionId, account, charset: hello.charset, client: stream, backend: backend.stream, backendThreadId: backend.threadId,
+            clientLeft, backendLeft: backend.leftover, release: target.release,
+          });
+        } finally {
+          if (!relayed) {
+            backend.stream.destroy();
+            target.release();
+          }
+        }
       } finally {
         const n = (this.loggingIn.get(account.id) ?? 1) - 1;
         if (n > 0) this.loggingIn.set(account.id, n);

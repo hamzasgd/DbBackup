@@ -115,61 +115,76 @@ export function encodePacket(seq: number, payload: Buffer): Buffer {
   return Buffer.concat([head, payload]);
 }
 
+const EMPTY = Buffer.alloc(0);
+
 /**
- * Splits a byte stream into packets. The pieces of a packet that arrives in
- * many small reads are kept aside and joined once, when it is whole: copying
- * after every piece would cost about 96 GB of copying for one 16 MiB packet
- * in 1460-byte pieces, all of it on the main thread.
+ * Splits a byte stream into packets. A packet that arrives in many small reads
+ * is gathered in a buffer that doubles as it fills: copying everything after
+ * every piece would cost about 96 GB of copying for one 16 MiB packet in
+ * 1460-byte pieces, all of it on the main thread.
  */
 export class PacketSplitter {
-  /** Pieces of the packet that is not whole yet */
-  private pieces: Buffer[] = [];
+  /**
+   * The start of the packet that is not whole yet, in one buffer that at least doubles when it grows: joined
+   * bit by bit, each byte is copied about twice in all, and a read of one byte costs one byte, not a Buffer
+   * of its own (65,535 one-byte reads kept as pieces held about 12 MiB before a login)
+   */
+  private buf: Buffer = EMPTY;
   private size = 0;
 
   constructor(private readonly maxLength: number = MAX_PAYLOAD) {}
 
   push(data: Buffer): Packet[] {
     const out: Packet[] = [];
-    // Where the next packet starts in data
+    // Where the next packet starts in data. Bytes kept aside are only ever the start of the first one
     let at = 0;
     for (;;) {
       const have = this.size + data.length - at;
       if (have < 4) break;
       const len = this.byteAt(0, data, at) | (this.byteAt(1, data, at) << 8) | (this.byteAt(2, data, at) << 16);
       if (have < 4 + len) break;
-      if (len > this.maxLength) throw new Error(`a packet of ${len} bytes is longer than the ${this.maxLength} allowed`);
-      // The pieces kept aside are already the first `size` bytes of this packet
+      if (len > this.maxLength) this.fail(`a packet of ${len} bytes is longer than the ${this.maxLength} allowed`);
+      // The bytes kept aside are already the first `size` bytes of this packet
       const end = at + 4 + len - this.size;
-      const whole = this.size ? Buffer.concat([...this.pieces, data.subarray(at, end)]) : data.subarray(at, end);
-      this.pieces = [];
+      const whole = this.size ? Buffer.concat([this.buf.subarray(0, this.size), data.subarray(at, end)]) : data.subarray(at, end);
+      this.buf = EMPTY;
       this.size = 0;
       out.push({ seq: whole[3], payload: whole.subarray(4) });
       at = end;
     }
     if (at < data.length) {
-      this.pieces.push(data.subarray(at));
-      this.size += data.length - at;
+      const need = this.size + data.length - at;
       // What is kept aside is bounded by what arrived, not by what a header claims. The start of TLS can
       // arrive in the same read as the request for it, and it is no packet header: as one it says 66,326 bytes
-      if (this.size > this.maxLength) throw new Error(`more than ${this.maxLength} bytes arrived for one packet`);
+      if (need > this.maxLength) this.fail(`more than ${this.maxLength} bytes arrived for one packet`);
+      if (need > this.buf.length) {
+        // Not from the shared pool: a small buffer from it would keep a whole 8 KiB slab alive
+        const grown = Buffer.allocUnsafeSlow(Math.min(Math.max(need, this.buf.length * 2, 256), this.maxLength));
+        this.buf.copy(grown, 0, 0, this.size);
+        this.buf = grown;
+      }
+      data.copy(this.buf, this.size, at);
+      this.size = need;
     }
     return out;
   }
 
-  /** Byte i of the packet that starts here: in the pieces kept aside first, then in data */
+  /** Byte i of the packet that starts here: in the bytes kept aside first, then in data */
   private byteAt(i: number, data: Buffer, at: number): number {
-    let n = i;
-    for (const p of this.pieces) {
-      if (n < p.length) return p[n];
-      n -= p.length;
-    }
-    return data[at + n];
+    return i < this.size ? this.buf[i] : data[at + i - this.size];
+  }
+
+  /** Nothing kept from a stream that broke the rules: it is not read any further */
+  private fail(message: string): never {
+    this.buf = EMPTY;
+    this.size = 0;
+    throw new Error(message);
   }
 
   /** Bytes received after the last whole packet */
   rest(): Buffer {
-    const r = this.pieces.length === 1 ? this.pieces[0] : Buffer.concat(this.pieces);
-    this.pieces = [];
+    const r = this.buf.subarray(0, this.size);
+    this.buf = EMPTY;
     this.size = 0;
     return r;
   }
@@ -533,8 +548,11 @@ const CHARSET_ENCODINGS: Record<string, string> = {
   gb2312: 'gb2312', gbk: 'gbk', euckr: 'euc-kr', utf8: 'utf-8', utf8mb3: 'utf-8', utf8mb4: 'utf-8',
 };
 
-/** `SET NAMES x`, `SET CHARACTER SET x`, `SET character_set_client = x` */
-const SET_CHARSET_RE = /^\s*SET\s+(?:(?:GLOBAL|SESSION|LOCAL)\s+|@@(?:global|session|local)\.)?(?:NAMES|CHARSET|CHARACTER\s+SET|character_set_client)\s*(?:=|TO)?\s*["'`]?([a-z0-9_]+)/i;
+/**
+ * `SET NAMES x`, `SET CHARACTER SET x`, `SET character_set_client = x`. Run on every statement in full: no two
+ * `\s*` may sit side by side around an optional token, or long runs of spaces backtrack in O(n²)
+ */
+export const SET_CHARSET_RE = /^\s*SET\s+(?:(?:GLOBAL|SESSION|LOCAL)\s+|@@(?:global|session|local)\.)?(?:NAMES|CHARSET|CHARACTER\s+SET|character_set_client)(?:\s*(?:=|TO))?\s*["'`]?([a-z0-9_]+)/i;
 
 function decoderFor(encoding: string | undefined): TextDecoder {
   try {
