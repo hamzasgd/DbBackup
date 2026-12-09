@@ -10,7 +10,7 @@ import { nodeTlsOptions } from '../engines/tls';
 import type { ConnectionConfig } from '../engines/base.engine';
 import { SSHTunnel } from '../ssh.service';
 import { sanitizeForLog } from '../../utils/sanitize';
-import { AccessUnavailable, DEFAULT_ADVERTISED_VERSION, BackendTarget, GatewayAccount, GatewayServer, QueryKind } from './server';
+import { AccessUnavailable, DEFAULT_ADVERTISED_VERSION, BackendTarget, GatewayAccount, GatewayServer, QueryKind, QueryResult } from './server';
 import { logText } from './protocol';
 import type { Prisma } from '@prisma/client';
 import { BackendState, onlyReads, setBackendState, wantedBackendState, WRITE_PRIVILEGES } from './provision';
@@ -90,7 +90,31 @@ export interface GatewayStatus {
 
 // ── TLS certificate, read again when the files change (renewals)
 
-let tlsState: { context: tls.SecureContext; mtime: number; subject: string; validTo: string } | null = null;
+let tlsState: {
+  context: tls.SecureContext; mtime: number; subject: string; validTo: string;
+  /** The server certificate, to check the host name clients are told to use */
+  leaf: crypto.X509Certificate;
+  /** The root the chain ends at, as PEM: what a client needs to verify the gateway (null: none found) */
+  caPem: string | null;
+} | null = null;
+
+/**
+ * The root a certificate chain ends at: its own last certificate when that one is self-signed, or else the
+ * public root (Node's bundled Mozilla list) that issued it, as for Let's Encrypt, whose fullchain.pem stops
+ * at the intermediate. MySQL clients verify only with a CA file they are given (`--ssl-ca`), never with the
+ * system's list, so this is what they are offered to download.
+ */
+export function chainRoot(chainPem: string): string | null {
+  const pems = chainPem.match(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g) ?? [];
+  if (pems.length === 0) return null;
+  const last = new crypto.X509Certificate(pems[pems.length - 1]);
+  if (last.checkIssued(last) && last.verify(last.publicKey)) return `${pems[pems.length - 1]}\n`;
+  for (const pem of tls.rootCertificates) {
+    const root = new crypto.X509Certificate(pem);
+    if (last.checkIssued(root) && last.verify(root.publicKey)) return `${pem}\n`;
+  }
+  return null;
+}
 let tlsError: string | null = null;
 
 function loadTls(cfg: GatewayConfig): tls.SecureContext | null {
@@ -110,6 +134,8 @@ function loadTls(cfg: GatewayConfig): tls.SecureContext | null {
       mtime,
       subject: x509.subject.replace(/\n/g, ', '),
       validTo: new Date(x509.validTo).toISOString(),
+      leaf: x509,
+      caPem: chainRoot(cert.toString('utf8')),
     };
     tlsError = null;
     logger.info(`DB gateway: TLS certificate loaded (${sanitizeForLog(tlsState.subject)}, valid until ${tlsState.validTo})`);
@@ -182,18 +208,61 @@ function connectTcp(host: string, port: number): Promise<net.Socket> {
 
 // ── Query log, written in batches
 
-let pendingQueries: { sessionId: string; kind: string; sql: string; at: Date }[] = [];
+interface LoggedQuery {
+  id: string; sessionId: string; kind: string; sql: string; at: Date;
+  status?: string; errorCode?: number; error?: string;
+}
+let pendingQueries: LoggedQuery[] = [];
+/** How the database answered, by logged statement, until written */
+let pendingResults = new Map<string, QueryResult>();
 let flushTimer: NodeJS.Timeout | null = null;
+/** One write at a time: an answer is written after the statement it belongs to */
+let flushing: Promise<void> = Promise.resolve();
 
-async function flushQueries(): Promise<void> {
+function scheduleFlush(): void {
+  if (pendingQueries.length >= 500) void flushQueries();
+  else if (!flushTimer) flushTimer = setTimeout(() => void flushQueries(), 2000);
+}
+
+const resultFields = (r: QueryResult) => r.status === 'ERROR'
+  ? { status: 'ERROR', errorCode: r.code, error: r.message.slice(0, 2000) }
+  : { status: 'OK' };
+
+function flushQueries(): Promise<void> {
+  if (flushTimer) clearTimeout(flushTimer);
   flushTimer = null;
   const batch = pendingQueries;
+  const results = pendingResults;
   pendingQueries = [];
-  if (!batch.length) return;
+  pendingResults = new Map();
+  flushing = flushing.then(() => writeQueries(batch, results));
+  return flushing;
+}
+
+async function writeQueries(batch: LoggedQuery[], results: Map<string, QueryResult>): Promise<void> {
+  // Answers that came before the statement was written go in with it
+  for (const q of batch) {
+    const r = results.get(q.id);
+    if (r) {
+      Object.assign(q, resultFields(r));
+      results.delete(q.id);
+    }
+  }
   try {
-    await prisma.dbAccessQuery.createMany({ data: batch });
+    if (batch.length) await prisma.dbAccessQuery.createMany({ data: batch });
   } catch (e) {
     logger.warn(`DB gateway: could not save ${batch.length} logged queries: ${(e as Error).message}`);
+  }
+  if (!results.size) return;
+  // The rest belong to statements written before: every OK in one statement, errors one by one (they are few)
+  const ok: string[] = [];
+  const errors: [string, QueryResult][] = [];
+  for (const [id, r] of results) (r.status === 'OK' ? ok.push(id) : errors.push([id, r]));
+  try {
+    if (ok.length) await prisma.dbAccessQuery.updateMany({ where: { id: { in: ok } }, data: { status: 'OK' } });
+    for (const [id, r] of errors) await prisma.dbAccessQuery.updateMany({ where: { id }, data: resultFields(r) });
+  } catch (e) {
+    logger.warn(`DB gateway: could not save how the database answered ${results.size} logged queries: ${(e as Error).message}`);
   }
 }
 
@@ -313,9 +382,14 @@ export async function startDbGateway(): Promise<void> {
         return s.id;
       },
       query: (sessionId, _accountId, kind: QueryKind, sql) => {
-        pendingQueries.push({ sessionId, kind, sql: logText(sql), at: new Date() });
-        if (pendingQueries.length >= 500) void flushQueries();
-        else if (!flushTimer) flushTimer = setTimeout(() => void flushQueries(), 2000);
+        const id = crypto.randomUUID();
+        pendingQueries.push({ id, sessionId, kind, sql: logText(sql), at: new Date() });
+        scheduleFlush();
+        return id;
+      },
+      queryResult: (_sessionId, ref, result) => {
+        pendingResults.set(ref, result);
+        scheduleFlush();
       },
       sessionEnded: (sessionId, s) => {
         void flushQueries().then(() => prisma.dbAccessSession.update({
@@ -517,6 +591,19 @@ export function getGatewayStatus(): GatewayStatus {
     status.tls = { configured: !!tlsState, subject: tlsState?.subject ?? null, validTo: tlsState?.validTo ?? null, error: tlsError };
   }
   return status;
+}
+
+/**
+ * What a client needs to verify the gateway's certificate: the root to trust, and whether the host name
+ * clients are told to use is one the certificate is for. Null when the gateway has no certificate.
+ */
+export function gatewayTrust(): { caPem: string | null; hostMatches: boolean } | null {
+  const cfg = gatewayConfig();
+  loadTls(cfg);
+  if (!tlsState) return null;
+  const host = getGatewayStatus().publicHost ?? cfg.publicHost;
+  const hostMatches = !!host && (net.isIP(host) ? tlsState.leaf.checkIP(host) : tlsState.leaf.checkHost(host)) !== undefined;
+  return { caPem: tlsState.caPem, hostMatches };
 }
 
 export function closeAccessSessions(accessId: string, reason: string): number {

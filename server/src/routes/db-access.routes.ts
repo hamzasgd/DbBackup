@@ -3,13 +3,14 @@ import { authenticate } from '../middleware/auth.middleware';
 import { validate } from '../middleware/validate.middleware';
 import { dbAccessCreateSchema, dbAccessUpdateSchema } from '../middleware/validation.schemas';
 import {
-  closeAccessSession, createAccess, deleteAccess, gatewayStatus, listAccess, listAccessSessions, listAccessTables,
+  closeAccessSession, createAccess, deleteAccess, gatewayCa, gatewayStatus, listAccess, listAccessSessions, listAccessTables,
   listSessionQueries, resetAccessPassword, updateAccess,
 } from '../controllers/db-access.controller';
 
 const router = Router();
 router.use(authenticate);
 router.get('/status', gatewayStatus);
+router.get('/status/ca', gatewayCa);
 router.get('/tables', listAccessTables);
 router.get('/', listAccess);
 router.post('/', validate(dbAccessCreateSchema), createAccess);

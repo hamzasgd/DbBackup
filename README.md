@@ -511,7 +511,17 @@ DB_GATEWAY_TLS_KEY=/www/server/panel/vhost/cert/dbbackup.example.com/privkey.pem
 ```
 
 (the paths above are where aaPanel keeps a site's Let's Encrypt certificate; renewals are picked up
-without a restart). Then allow the port in the server's firewall. Failed logins are limited per
+without a restart). Then allow the port in the server's firewall.
+
+The login details DbBackup shows tell clients to **verify** the gateway's certificate
+(`ssl-mode=VERIFY_IDENTITY`). Without that, a client only encrypts: anyone in between could present
+their own certificate and receive the access password. MySQL clients verify only against a CA file
+they are given, so the login details come with **dbbackup-gateway-ca.pem** to download and pass on.
+It is the root the certificate chain ends at: the public root for a Let's Encrypt (or other public)
+certificate, or the certificate itself when it is self-signed. The host clients are told to use
+(`DB_GATEWAY_PUBLIC_HOST`, or the host of `FRONTEND_URL`) must be one the certificate is for. When
+there is no certificate, no root can be found, or the host does not match, the details fall back to
+`REQUIRED` and say why. Failed logins are limited per
 address (10 in 15 minutes; per IPv6 block; 20 at the most per window, parallel attempts included),
 and at most `DB_GATEWAY_MAX_CONNECTIONS` connections (500 by default) are open at once, logged in or
 not. A session is ended after 100 commands the gateway refuses. These limits go by the address of

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  CLIENT, COM, LOGGED_COMMANDS, MAX_LOGGED_SQL, Packet, PacketSplitter, buildGreeting, checkNative, checkSha2, commandText,
+  CLIENT, COM, LOGGED_COMMANDS, MAX_LOGGED_SQL, MAX_PAYLOAD, Packet, PacketSplitter, ReplyScanner, buildErr, buildGreeting, checkNative, checkSha2, commandText,
   encodePacket, executeText, logText, nativeToken, newScramble, parseHandshakeResponse, passwordHashes, randomPassword,
   readStatement, shellQuote, sha2Token, statementDecoder, lenencBytes,
 } from './protocol';
@@ -278,6 +278,26 @@ describe('statement patterns on long input', () => {
     const utf8 = statementDecoder(255);
     for (const sql of ['SET NAMES = latin1', 'SET NAMES TO latin1', "SET NAMES 'latin1'", 'set names=latin1', 'SET @@session.character_set_client=latin1']) {
       expect(readStatement(Buffer.from(sql), utf8).next?.encoding, sql).toBe('windows-1252');
+    }
+  });
+
+  it('reads the answers of the database in any pieces: the first byte of each packet, and the start of errors', () => {
+    const big = Buffer.alloc(MAX_PAYLOAD, 0xff);
+    const stream = Buffer.concat([
+      encodePacket(1, Buffer.from([0x01])),
+      encodePacket(2, Buffer.alloc(0)),
+      // A 16 MiB row that starts with 0xFF would be no error, nor is the rest of it
+      encodePacket(3, Buffer.concat([Buffer.from([0x05]), big.subarray(1)])),
+      encodePacket(4, Buffer.from([0xff, 0xff])),
+      encodePacket(5, buildErr(1142, '42000', 'x'.repeat(1000))),
+    ]);
+    for (const piece of [1, 7, 70_000, stream.length]) {
+      const starts: [number, number | null][] = [];
+      const errs: [number, Buffer][] = [];
+      const s = new ReplyScanner((seq, first) => starts.push([seq, first]), (seq, start) => errs.push([seq, start]), 512);
+      for (let at = 0; at < stream.length; at += piece) s.push(stream.subarray(at, at + piece));
+      expect(starts).toEqual([[1, 0x01], [2, null], [3, 0x05], [5, 0xff]]);
+      expect(errs.map(([seq, e]) => [seq, e.length, e.readUInt16LE(1)])).toEqual([[5, 512, 1142]]);
     }
   });
 });

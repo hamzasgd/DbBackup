@@ -190,6 +190,80 @@ export class PacketSplitter {
   }
 }
 
+/**
+ * Follows the packets the database sends without holding them, to see how it answered a command. For each
+ * packet it reports the number and the first byte; of an ERR packet (first byte 0xFF) it also gives the start,
+ * up to `keep` bytes. No other packet of an answer starts with 0xFF: not OK (0x00), EOF (0xFE), a column
+ * definition or a row (text rows start with a length or 0xFB for NULL, binary rows with 0x00). The packet that
+ * follows a 16 MiB part is the rest of it, so its first byte is data and it is not reported.
+ */
+export class ReplyScanner {
+  private readonly header = Buffer.alloc(4);
+  private headerLength = 0;
+  /** Payload bytes of the packet being read still to come; -1 while a header is read */
+  private left = -1;
+  private seq = 0;
+  private length = 0;
+  /** The next byte is the first of a packet that is not the rest of a 16 MiB part */
+  private atStart = false;
+  /** The packet after this one is the rest of a 16 MiB part */
+  private nextIsRest = false;
+  private err: Buffer | null = null;
+  private errLength = 0;
+
+  constructor(
+    private readonly onStart: (seq: number, first: number | null) => void,
+    private readonly onErr: (seq: number, start: Buffer) => void,
+    private readonly keep = 512,
+  ) {}
+
+  push(d: Buffer): void {
+    let at = 0;
+    while (at < d.length) {
+      if (this.left < 0) {
+        const n = Math.min(4 - this.headerLength, d.length - at);
+        d.copy(this.header, this.headerLength, at, at + n);
+        this.headerLength += n;
+        at += n;
+        if (this.headerLength < 4) return;
+        this.headerLength = 0;
+        this.length = this.header.readUIntLE(0, 3);
+        this.seq = this.header[3];
+        this.atStart = !this.nextIsRest;
+        this.nextIsRest = this.length === MAX_PAYLOAD;
+        this.left = this.length;
+        if (this.length === 0) {
+          if (this.atStart) this.onStart(this.seq, null);
+          this.left = -1;
+        }
+        continue;
+      }
+      const n = Math.min(this.left, d.length - at);
+      if (this.atStart) {
+        this.atStart = false;
+        this.onStart(this.seq, d[at]);
+        if (d[at] === 0xff) {
+          this.err = Buffer.alloc(Math.min(this.length, this.keep));
+          this.errLength = 0;
+        }
+      }
+      if (this.err) {
+        const c = Math.min(n, this.err.length - this.errLength);
+        d.copy(this.err, this.errLength, at, at + c);
+        this.errLength += c;
+        if (this.errLength === this.err.length) {
+          const e = this.err;
+          this.err = null;
+          this.onErr(this.seq, e);
+        }
+      }
+      at += n;
+      this.left -= n;
+      if (this.left === 0) this.left = -1;
+    }
+  }
+}
+
 /** Reads a payload field by field. */
 export class Reader {
   pos = 0;

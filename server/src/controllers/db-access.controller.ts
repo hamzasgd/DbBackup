@@ -13,7 +13,7 @@ import {
   wantedBackendState, DATABASE_PRIVILEGES, TABLE_PRIVILEGES,
 } from '../services/db-gateway/provision';
 import {
-  activeSessionCount, closeAccessSessions, closeGatewaySession, gatewayConfig, getGatewayStatus, syncBackendUser,
+  activeSessionCount, closeAccessSessions, closeGatewaySession, gatewayConfig, gatewayTrust, getGatewayStatus, syncBackendUser,
 } from '../services/db-gateway/gateway.service';
 
 const SUPPORTED = new Set(['MYSQL', 'MARIADB']);
@@ -35,6 +35,34 @@ const view = (a: DbAccess & { connection?: { name: string; type: string } | null
   activeSessions: activeSessionCount(a.id),
 });
 
+/** The name the gateway's root certificate is downloaded as, and that the generated command refers to */
+export const GATEWAY_CA_FILE = 'dbbackup-gateway-ca.pem';
+
+/**
+ * How clients should check the gateway's certificate. VERIFY_IDENTITY only when they can: MySQL clients verify
+ * only against a CA file they are given, so there must be a root to download, and the host they are told to
+ * connect to must be one the certificate is for. REQUIRED alone encrypts but accepts any certificate, so a
+ * machine in the middle could ask for the access password and get it.
+ */
+function sslMode(): { ssl: string; verify: boolean; sslNote: string | null } {
+  const s = getGatewayStatus();
+  const trust = gatewayTrust();
+  if (!trust) {
+    return {
+      ssl: s.requireTls ? 'REQUIRED' : 'PREFERRED',
+      verify: false,
+      sslNote: 'The gateway has no TLS certificate set up (DB_GATEWAY_TLS_CERT), so clients cannot check who they are talking to.',
+    };
+  }
+  if (!trust.caPem) {
+    return { ssl: 'REQUIRED', verify: false, sslNote: 'The root of the gateway certificate\'s chain could not be found, so there is no CA file to verify it with.' };
+  }
+  if (!trust.hostMatches) {
+    return { ssl: 'REQUIRED', verify: false, sslNote: 'The gateway certificate is not for the host clients are told to use (DB_GATEWAY_PUBLIC_HOST).' };
+  }
+  return { ssl: 'VERIFY_IDENTITY', verify: true, sslNote: null };
+}
+
 /** What to put in a database client (DBeaver, DbGate, mysql) */
 function clientSettings(a: { username: string; database: string }, password?: string) {
   const s = getGatewayStatus();
@@ -42,18 +70,36 @@ function clientSettings(a: { username: string; database: string }, password?: st
   const host = s.publicHost ?? 'your-dbbackup-host';
   const port = s.port ?? cfg.port ?? 3307;
   const pw = password ?? '<password>';
+  const { ssl, verify, sslNote } = sslMode();
+  const mode = verify ? 'VERIFY_IDENTITY' : 'REQUIRED';
   return {
     host,
     port,
     username: a.username,
     password: password ?? null,
     database: a.database,
-    ssl: s.requireTls ? 'REQUIRED' : 'PREFERRED',
-    url: `mysql://${encodeURIComponent(a.username)}:${encodeURIComponent(pw)}@${host}:${port}/${encodeURIComponent(a.database)}?ssl-mode=REQUIRED`,
+    ssl,
+    // The file to download (GET /api/db-access/status/ca) and point the client at, when it can verify
+    sslCa: verify ? GATEWAY_CA_FILE : null,
+    sslNote,
+    url: `mysql://${encodeURIComponent(a.username)}:${encodeURIComponent(pw)}@${host}:${port}/${encodeURIComponent(a.database)}?ssl-mode=${mode}`,
     // The database's name is quoted: it is whatever was typed (or came with an imported connection), and
     // this line is pasted into a shell
-    command: `mysql -h ${host} -P ${port} -u ${a.username} -p --ssl-mode=REQUIRED ${shellQuote(a.database)}`,
+    command: `mysql -h ${host} -P ${port} -u ${a.username} -p --ssl-mode=${mode}${verify ? ` --ssl-ca=${GATEWAY_CA_FILE}` : ''} ${shellQuote(a.database)}`,
   };
+}
+
+/** The root certificate clients verify the gateway with */
+export async function gatewayCa(_req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const pem = gatewayTrust()?.caPem;
+    if (!pem) throw new AppError('The gateway has no certificate whose root could be found', 404);
+    res.setHeader('Content-Type', 'application/x-pem-file');
+    res.setHeader('Content-Disposition', `attachment; filename="${GATEWAY_CA_FILE}"`);
+    res.send(pem);
+  } catch (e) {
+    next(e);
+  }
 }
 
 async function ownAccess(req: AuthRequest, id = req.params.id) {
@@ -282,9 +328,27 @@ export async function listAccessSessions(req: AuthRequest, res: Response, next: 
       prisma.dbAccessSession.findMany({ where: { accessId: a.id }, orderBy: { startedAt: 'desc' }, take: limit }),
       prisma.dbAccessSession.count({ where: { accessId: a.id } }),
     ]);
+    // The count is saved when a session ends; for one still open, count what it has logged so far
+    // (the kinds the gateway counts as queries)
+    const open = rows.filter((s) => !s.endedAt).map((s) => s.id);
+    const live = open.length
+      ? new Map((await prisma.dbAccessQuery.groupBy({
+        by: ['sessionId'],
+        where: { sessionId: { in: open }, kind: { in: ['QUERY', 'PREPARE', 'EXECUTE', 'COMMAND'] } },
+        _count: { _all: true },
+      })).map((g) => [g.sessionId, g._count._all]))
+      : new Map<string, number>();
     res.json({
       success: true,
-      data: { sessions: rows.map((s) => ({ ...s, bytesIn: Number(s.bytesIn), bytesOut: Number(s.bytesOut) })), total },
+      data: {
+        sessions: rows.map((s) => ({
+          ...s,
+          queries: s.endedAt ? s.queries : (live.get(s.id) ?? 0),
+          bytesIn: Number(s.bytesIn),
+          bytesOut: Number(s.bytesOut),
+        })),
+        total,
+      },
     });
   } catch (err) { next(err); }
 }

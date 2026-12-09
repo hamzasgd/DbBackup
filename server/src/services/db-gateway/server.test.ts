@@ -11,7 +11,7 @@ import {
   CLIENT, COM, GATEWAY_CAPS, MAX_PAYLOAD, Packet, PacketSplitter, Reader, buildErr, buildGreeting, buildOk,
   encodePacket, lenencBytes, nativeToken, newScramble, passwordHashes,
 } from './protocol';
-import { BackendTarget, GatewayAccount, GatewayOptions, GatewayServer, QueryKind, failureKey } from './server';
+import { BackendTarget, GatewayAccount, GatewayOptions, GatewayServer, QueryKind, QueryResult, failureKey } from './server';
 
 /** A stand-in database: enough of MySQL for the gateway to log in, and a note of what it was asked */
 interface StandIn {
@@ -141,7 +141,7 @@ class StandInDatabase implements StandIn {
             expected = (p.seq + 1) & 0xff;
           } else {
             expected = 0;
-            sock.write(encodePacket(p.seq + 1, buildOk()));
+            answerTo(p.payload).forEach((a, i) => sock.write(encodePacket((p.seq + 1 + i) & 0xff, a)));
           }
         }
       });
@@ -159,6 +159,23 @@ class StandInDatabase implements StandIn {
     for (const s of this.sockets) s.destroy();
     await new Promise<void>((resolve) => this.server.close(() => resolve()));
   }
+}
+
+/**
+ * What the stand-in answers a command with: OK, or for some statements what MySQL would send, so the
+ * gateway's reading of answers can be checked
+ */
+function answerTo(payload: Buffer): Buffer[] {
+  const sql = payload[0] === COM.QUERY ? payload.subarray(1).toString('utf8') : '';
+  if (sql.startsWith('UPDATE customers')) return [buildErr(1142, '42000', "UPDATE command denied to user 'dbb_x'@'localhost' for table 'customers'")];
+  if (sql === 'SELECT rows') {
+    // One column, two rows, then the end (MySQL 8 without EOF packets). A row may be 0xFB: NULL
+    const column = Buffer.concat([lenencBytes(Buffer.from('def')), Buffer.alloc(5), Buffer.from([0x0c, 0x21, 0, 0, 0, 0, 0xfd, 0, 0, 0, 0, 0])]);
+    return [Buffer.from([1]), column, lenencBytes(Buffer.from('a')), Buffer.from([0xfb]), Buffer.from([0xfe, 0, 0, 0x02, 0, 0, 0])];
+  }
+  // Two statements: the first is fine, the second is refused (MySQL stops there)
+  if (sql === 'SELECT 1; DROP TABLE orders') return [buildOk(0x000a), buildErr(1142, '42000', 'DROP command denied')];
+  return [buildOk()];
 }
 
 /**
@@ -367,6 +384,8 @@ async function startGateway(over: Partial<GatewayOptions> & {
   const dbPort = await db.start();
   const account = over.account ?? anAccount('acc-1');
   const log: { kind: QueryKind; sql: string }[] = [];
+  /** How the database answered, by logged statement */
+  const results: { sql: string; result: QueryResult }[] = [];
   const ended: string[] = [];
   /** What the gateway put in the operator's log */
   const errors: { what: string; error: unknown }[] = [];
@@ -393,7 +412,9 @@ async function startGateway(over: Partial<GatewayOptions> & {
       query: (_s, _a, kind, sql) => {
         over.onQuery?.(sql);
         log.push({ kind, sql });
+        return String(log.length - 1);
       },
+      queryResult: (_s, ref, result) => { results.push({ sql: log[Number(ref)].sql, result }); },
       sessionEnded: (id) => { ended.push(id); },
       loginFailed: (_username, _ip, reason) => { if (reason === 'wrong password') guesses.push(reason); },
       internalError: (what, error) => { errors.push({ what, error }); },
@@ -401,7 +422,7 @@ async function startGateway(over: Partial<GatewayOptions> & {
   });
   await gw.start();
   return {
-    gw, db, log, ended, errors, guesses, account, sockets, port: gw.port,
+    gw, db, log, results, ended, errors, guesses, account, sockets, port: gw.port,
     close: async () => { await gw.stop(); await db.stop(); },
   };
 }
@@ -422,6 +443,35 @@ describe('the gateway in front of a database', () => {
     expect(h.db.commands).toEqual([{ seq: 0, cmd: COM.QUERY, sql: 'SELECT 1' }]);
     expect(h.log).toEqual([{ kind: 'QUERY', sql: 'SELECT 1' }]);
     c.destroy();
+    await h.close();
+  });
+
+  it('records how the database answered each statement: its error at once, OK when the next command comes', async () => {
+    const h = await startGateway();
+    const c = await loggedIn(h.port);
+    const run = async (sql: string, packets: number) => {
+      c.send(0, query(sql));
+      for (let i = 0; i < packets; i++) await c.next();
+    };
+    await run('UPDATE customers SET id = id WHERE 1=0', 1);
+    await until(() => h.results.length === 1);
+    expect(h.results[0]).toEqual({
+      sql: 'UPDATE customers SET id = id WHERE 1=0',
+      result: { status: 'ERROR', code: 1142, message: "UPDATE command denied to user 'dbb_x'@'localhost' for table 'customers'" },
+    });
+    // Rows, including one that is NULL (0xFB), are not errors
+    await run('SELECT rows', 5);
+    await run('SELECT 1; DROP TABLE orders', 2);
+    await until(() => h.results.length === 3);
+    // The last statement's OK waits for the end of the session
+    await run('SELECT 2', 1);
+    c.destroy();
+    await until(() => h.ended.length === 1);
+    expect(h.results.slice(1)).toEqual([
+      { sql: 'SELECT rows', result: { status: 'OK' } },
+      { sql: 'SELECT 1; DROP TABLE orders', result: { status: 'ERROR', code: 1142, message: 'DROP command denied' } },
+      { sql: 'SELECT 2', result: { status: 'OK' } },
+    ]);
     await h.close();
   });
 
