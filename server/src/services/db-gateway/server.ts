@@ -4,6 +4,7 @@ import crypto from 'crypto';
 import type { Duplex } from 'stream';
 import type { TextDecoder } from 'util';
 import type { Packet } from './protocol';
+import { changesOwnAccount } from './statement';
 import { PacketChannel } from './channel';
 import { BackendError, loginBackend } from './backend';
 import {
@@ -102,8 +103,6 @@ const MAX_USERNAME = 64;
 const MAX_TRACKED_ADDRESSES = 10_000;
 /** The version every client is greeted with unless one is set (DB_GATEWAY_ADVERTISED_VERSION) */
 export const DEFAULT_ADVERTISED_VERSION = '8.0.40';
-/** What a database behind the gateway would let a person do to the database user behind their own access */
-const OWN_PASSWORD_RE = /^\s*(SET\s+PASSWORD\b|ALTER\s+USER\s+(USER\s*\(\s*\)|CURRENT_USER\b)|RENAME\s+USER\s+(USER\s*\(\s*\)|CURRENT_USER\b))/i;
 /** Commands the gateway refuses that a session may send before it is ended. A client that means no harm sends none */
 const MAX_REFUSED_PER_SESSION = 100;
 /** How many of a session's commands that are not queries are logged one by one. Past that they are counted */
@@ -575,12 +574,14 @@ export class GatewayServer {
         sql = read.sql;
         decodeNext = read.next;
       }
-      // Never passed on: another login, replication, server control, and a new password for the database user
-      // behind the access (it would lock the person out until it is made again)
-      const ownPassword = sql !== null && OWN_PASSWORD_RE.test(sql);
+      // Never passed on: another login, replication, server control, and a new password (or name) for the database
+      // user behind the access, asked for in a query or in a statement to prepare. Where the database supports it,
+      // it refuses that itself as well (see statement.ts)
+      const text = sql ?? (cmd === COM.STMT_PREPARE ? decode.decode(p.payload.subarray(1)) : null);
+      const ownPassword = text !== null && changesOwnAccount(text);
       if (BLOCKED_COMMANDS.has(cmd) || ownPassword) {
         refused++;
-        this.o.hooks.query(sessionId, account.id, 'BLOCKED', ownPassword && sql !== null ? sql : `(protocol command 0x${cmd.toString(16)})`);
+        this.o.hooks.query(sessionId, account.id, 'BLOCKED', ownPassword && text !== null ? text : `(protocol command 0x${cmd.toString(16)})`);
         // A client that keeps sending what is not allowed is not answered a hundred times: its session ends.
         // (The database never sees these, so its own limits do not slow them down)
         if (refused >= MAX_REFUSED_PER_SESSION) return close('Too many commands that the gateway does not allow in this session');
@@ -598,7 +599,7 @@ export class GatewayServer {
         this.o.hooks.query(sessionId, account.id, 'QUERY', sql!);
       } else if (cmd === COM.STMT_PREPARE) {
         stats.queries++;
-        this.o.hooks.query(sessionId, account.id, 'PREPARE', decode.decode(payload.subarray(1)));
+        this.o.hooks.query(sessionId, account.id, 'PREPARE', text!);
       } else if (cmd === COM.STMT_EXECUTE) {
         // With the values sent, so that what was written can be seen as well as what was prepared
         stats.queries++;

@@ -9,6 +9,7 @@ import { databaseAddress } from '../services/restore-safety.service';
 import { logAudit } from '../services/audit.service';
 import { checkLiveSource } from '../services/data-sync/mysql-live';
 import { randomServerId } from '../services/data-sync/live-sync.service';
+import { syncBackendUsers } from '../services/db-gateway/gateway.service';
 
 const SUPPORTED = new Set(['MYSQL', 'MARIADB']);
 
@@ -91,6 +92,8 @@ export async function startLiveSync(req: AuthRequest, res: Response, next: NextF
         },
       })
       : await prisma.liveSync.create({ data: { ...fresh, userId, targetConnectionId: target.id, serverId: randomServerId() } });
+    // Accesses with write rights on the target pause, with the database user behind them
+    void syncBackendUsers({ connectionId: target.id });
     await logAudit(userId, 'LIVE_SYNC_START', 'connection', { liveSyncId: live.id, source: source.name, target: target.name }, req.ip);
     res.status(202).json({ success: true, data: view(live) });
   } catch (err) { next(err); }
@@ -105,6 +108,7 @@ export async function stopLiveSync(req: AuthRequest, res: Response, next: NextFu
       where: { id: live.id },
       data: { enabled: false, status: 'STOPPED', stoppedAt: new Date() },
     });
+    if (live.targetConnectionId) void syncBackendUsers({ connectionId: live.targetConnectionId });
     await logAudit(req.user!.userId, 'LIVE_SYNC_STOP', 'connection', { liveSyncId: live.id, source: live.sourceName, target: live.targetName }, req.ip);
     res.json({ success: true, data: view(updated) });
   } catch (err) { next(err); }

@@ -4,7 +4,7 @@ import net from 'net';
 import tls from 'tls';
 import { prisma } from '../../config/database';
 import { logger } from '../../config/logger';
-import { decrypt } from '../crypto.service';
+import { decrypt, encrypt } from '../crypto.service';
 import { toEngineConfig } from '../engines/connection-config';
 import { nodeTlsOptions } from '../engines/tls';
 import type { ConnectionConfig } from '../engines/base.engine';
@@ -12,7 +12,8 @@ import { SSHTunnel } from '../ssh.service';
 import { sanitizeForLog } from '../../utils/sanitize';
 import { AccessUnavailable, DEFAULT_ADVERTISED_VERSION, BackendTarget, GatewayAccount, GatewayServer, QueryKind } from './server';
 import { logText } from './protocol';
-import { onlyReads, WRITE_PRIVILEGES } from './provision';
+import type { Prisma } from '@prisma/client';
+import { BackendState, onlyReads, setBackendState, wantedBackendState, WRITE_PRIVILEGES } from './provision';
 
 /**
  * Settings (server/.env):
@@ -275,6 +276,11 @@ export async function startDbGateway(): Promise<void> {
     tls: { configured: !!context, subject: tlsState?.subject ?? null, validTo: tlsState?.validTo ?? null, error: tlsError },
     problem: null,
   };
+  // Expiry, suspension, write protection and live syncs reach the database users behind accesses even with the
+  // gateway off: what those users made (events, triggers) runs without it
+  timers.push(setInterval(() => { void syncBackendUsers(); }, 30_000));
+  timers[timers.length - 1].unref();
+  void syncBackendUsers();
   if (!cfg.port) {
     status.problem = 'The gateway is off: set DB_GATEWAY_PORT (and DB_GATEWAY_TLS_CERT / DB_GATEWAY_TLS_KEY) in server/.env and restart DbBackup.';
     return;
@@ -340,7 +346,7 @@ export async function startDbGateway(): Promise<void> {
   const prune = setInterval(() => void pruneLog(cfg.logDays, cfg.logMaxBytes), 3600_000);
   sweep.unref();
   prune.unref();
-  timers = [sweep, prune];
+  timers.push(sweep, prune);
   void pruneLog(cfg.logDays, cfg.logMaxBytes);
 }
 
@@ -371,6 +377,88 @@ async function sweepSessions(): Promise<void> {
   const usable = await usableAccesses(open);
   for (const id of open) {
     if (!usable.has(id)) gateway?.closeAccount(id, 'The access was turned off, expired or removed, or its write rights are paused');
+  }
+}
+
+// ── The database users behind accesses
+
+/** One change at a time per access: the page, the sweep and a suspension may reach the same one together */
+const accessLocks = new Map<string, Promise<unknown>>();
+
+export function withAccessLock<T>(id: string, fn: () => Promise<T>): Promise<T> {
+  const run = (accessLocks.get(id) ?? Promise.resolve()).catch(() => {}).then(fn);
+  const tail = run.catch(() => {});
+  accessLocks.set(id, tail);
+  void tail.then(() => { if (accessLocks.get(id) === tail) accessLocks.delete(id); });
+  return run;
+}
+
+const accessForSync = {
+  connection: { include: { liveSyncsAsTarget: { where: { enabled: true }, select: { id: true } } } },
+  user: { select: { isActive: true } },
+} satisfies Prisma.DbAccessInclude;
+
+/** When an access whose database user could not be changed is tried again */
+const retryAt = new Map<string, number>();
+const RETRY_MS = 5 * 60_000;
+
+/**
+ * Put the database user behind an access in `state` (when it is not already), and store what that changed. Going
+ * back to ACTIVE it gets a new password, as does one DbBackup has not set up yet: one the person may have set
+ * stops working. `force`: also when it is already in that state (its rights or password are to be set again).
+ * Throws when the database could not be changed; the access then stays as it was, for the sweep to try again.
+ */
+export async function syncBackendUser(id: string, opts: { force?: boolean; rotate?: boolean } = {}): Promise<{ triggers: string[] } | null> {
+  return withAccessLock(id, async () => {
+    // Read inside the lock: what an earlier change stored counts
+    const a = await prisma.dbAccess.findUnique({ where: { id }, include: accessForSync });
+    if (!a) return null;
+    const want: BackendState = wantedBackendState(a);
+    if (a.backendState === want && !opts.force && !opts.rotate) return null;
+    const r = await setBackendState(
+      await toEngineConfig(a.connection),
+      { user: a.backendUser, host: a.backendHost },
+      { database: a.database, tables: a.tables, privileges: a.privileges, maxConnections: a.maxConnections },
+      want,
+      { pausedEvents: a.pausedEvents, rotate: opts.rotate || (want === 'ACTIVE' && a.backendState !== 'ACTIVE') },
+    );
+    await prisma.dbAccess.update({
+      where: { id },
+      data: { backendState: want, pausedEvents: r.pausedEvents, ...(r.password ? { backendPassword: encrypt(r.password) } : {}) },
+    });
+    retryAt.delete(id);
+    if (want !== 'ACTIVE') closeAccessSessions(id, 'The access was turned off, expired or removed, or its write rights are paused');
+    return { triggers: r.triggers };
+  });
+}
+
+let syncing = false;
+
+/**
+ * Bring the database users behind these accesses (all of them unless `where` says) to what their accesses allow
+ * now. One that cannot be reached is tried again after a while.
+ */
+export async function syncBackendUsers(where: Prisma.DbAccessWhereInput = {}): Promise<void> {
+  // The sweep does not overlap itself; a sync asked for (with `where`) always runs
+  const sweep = Object.keys(where).length === 0;
+  if (sweep && syncing) return;
+  if (sweep) syncing = true;
+  try {
+    const list = await prisma.dbAccess.findMany({ where, include: accessForSync });
+    for (const a of list) {
+      if (a.backendState === wantedBackendState(a)) continue;
+      if (sweep && (retryAt.get(a.id) ?? 0) > Date.now()) continue;
+      try {
+        await syncBackendUser(a.id);
+      } catch (e) {
+        retryAt.set(a.id, Date.now() + RETRY_MS);
+        logger.warn(`DB gateway: could not update the database user ${sanitizeForLog(a.backendUser)} of access ${a.id}: ${(e as Error).message}`);
+      }
+    }
+  } catch (e) {
+    logger.warn(`DB gateway: could not check the database users behind accesses: ${(e as Error).message}`);
+  } finally {
+    if (sweep) syncing = false;
   }
 }
 
@@ -439,6 +527,7 @@ export function closeAccessSessions(accessId: string, reason: string): number {
 export async function closeUserAccessSessions(userId: string, reason: string): Promise<void> {
   const accesses = await prisma.dbAccess.findMany({ where: { userId }, select: { id: true } });
   for (const a of accesses) closeAccessSessions(a.id, reason);
+  await syncBackendUsers({ userId });
 }
 
 export function closeGatewaySession(sessionId: string, reason: string): boolean {
