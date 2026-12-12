@@ -156,10 +156,13 @@ export class PacketSplitter {
       const need = this.size + data.length - at;
       // What is kept aside is bounded by what arrived, not by what a header claims. The start of TLS can
       // arrive in the same read as the request for it, and it is no packet header: as one it says 66,326 bytes
-      if (need > this.maxLength) this.fail(`more than ${this.maxLength} bytes arrived for one packet`);
+      // A whole packet is its 4-byte header and up to maxLength bytes: a longest one cut before its last bytes is
+      // more than maxLength already, and still allowed
+      const most = this.maxLength + 4;
+      if (need > most) this.fail(`more than ${most} bytes arrived for one packet`);
       if (need > this.buf.length) {
         // Not from the shared pool: a small buffer from it would keep a whole 8 KiB slab alive
-        const grown = Buffer.allocUnsafeSlow(Math.min(Math.max(need, this.buf.length * 2, 256), this.maxLength));
+        const grown = Buffer.allocUnsafeSlow(Math.min(Math.max(need, this.buf.length * 2, 256), most));
         this.buf.copy(grown, 0, 0, this.size);
         this.buf = grown;
       }

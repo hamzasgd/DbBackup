@@ -79,7 +79,8 @@ describe('the login channel', () => {
     expect(outcome.failure).toBeNull();
     p.client.write(Buffer.alloc(70_000));
     await p.done;
-    expect(outcome.failure?.message).toMatch(/more than 65536 bytes arrived for one packet/);
+    // The login limit and a packet's 4-byte header
+    expect(outcome.failure?.message).toMatch(/more than 65540 bytes arrived for one packet/);
     await p.close();
   });
 });

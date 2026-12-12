@@ -70,9 +70,23 @@ describe('gateway protocol', () => {
     const mixed = new PacketSplitter(1000);
     expect(mixed.push(Buffer.concat([encodePacket(1, Buffer.alloc(32)), tls]))).toEqual([{ seq: 1, payload: expect.any(Buffer) }]);
     expect(mixed.rest().equals(tls)).toBe(true);
-    // What did arrive is bounded
+    // What did arrive is bounded: at most a header and the longest packet allowed
     const flooded = new PacketSplitter(1000);
-    expect(() => flooded.push(Buffer.concat([Buffer.from([0xff, 0xff, 0x00]), Buffer.alloc(1001)]))).toThrow(/more than 1000 bytes arrived/);
+    expect(() => flooded.push(Buffer.concat([Buffer.from([0xff, 0xff, 0x00]), Buffer.alloc(1002)]))).toThrow(/more than 1004 bytes arrived/);
+  });
+
+  it('takes a longest packet whose last bytes come in a later read', () => {
+    // On the wire it is the limit and its 4-byte header: cut before its last 1 to 3 bytes, what is kept is past the
+    // limit, though the packet is not (a 16 MiB command over TCP ended its session this way, now and then)
+    for (const cut of [1, 2, 3]) {
+      const wire = Buffer.concat([encodePacket(0, Buffer.alloc(1000, 0x41)), encodePacket(0, Buffer.from('next'))]);
+      const s = new PacketSplitter(1000);
+      const end = 4 + 1000 - cut;
+      expect(s.push(wire.subarray(0, end))).toEqual([]);
+      const got = s.push(wire.subarray(end));
+      expect(got.map((p) => p.payload.length)).toEqual([1000, 4]);
+      expect(got[1].payload.toString()).toBe('next');
+    }
   });
 
   it('keeps a packet that arrives a byte at a time in one buffer, and nothing after refusing a stream', () => {
@@ -94,7 +108,7 @@ describe('gateway protocol', () => {
     expect(partway.rest().equals(wire.subarray(0, 40_000))).toBe(true);
     // A stream refused for its size keeps nothing of it
     const flooded = new PacketSplitter(1000);
-    expect(() => flooded.push(Buffer.concat([Buffer.from([0xff, 0xff, 0x00]), Buffer.alloc(1001)]))).toThrow(/more than 1000 bytes/);
+    expect(() => flooded.push(Buffer.concat([Buffer.from([0xff, 0xff, 0x00]), Buffer.alloc(1002)]))).toThrow(/more than 1004 bytes/);
     expect(flooded.rest().length).toBe(0);
   });
 
