@@ -14,13 +14,13 @@ import { logAudit } from './audit.service';
 const RE_ALERT_MS = 24 * 60 * 60 * 1000;
 const CHECK_THROTTLE_MS = 60 * 60 * 1000;
 
-let lastCheckAt = 0;
+const lastCheckAt = new Map<string, number>(); // userId → ts (the heartbeat worker calls once per user)
 const lastAlertAt = new Map<string, number>(); // connectionId → ts
 
 export async function runBackupWatchdog(userId: string): Promise<void> {
   const now = Date.now();
-  if (now - lastCheckAt < CHECK_THROTTLE_MS) return;
-  lastCheckAt = now;
+  if (now - (lastCheckAt.get(userId) ?? 0) < CHECK_THROTTLE_MS) return;
+  lastCheckAt.set(userId, now);
 
   const conns = await prisma.connection.findMany({
     where: { expectedBackupHours: { not: null }, userId },
