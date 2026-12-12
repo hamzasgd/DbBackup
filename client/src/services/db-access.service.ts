@@ -106,8 +106,9 @@ export const dbAccessApi = {
   setMcp: (id: string, data: { enabled?: boolean; mcpOnly?: boolean; rowLimit?: number; regenerate?: boolean }) =>
     api.post<{ success: boolean; data: { access: DbAccess; token: string | null } }>(`/db-access/${id}/mcp`, data),
   resetPassword: (id: string) => api.post<{ success: boolean; data: { settings: ClientSettings } }>(`/db-access/${id}/password`),
+  // The server gives up on dropping the database user after 45 s; this is the backstop so the page never waits for ever
   remove: (id: string, force = false) =>
-    api.delete<{ success: boolean; data: { warning: string | null } }>(`/db-access/${id}`, { params: force ? { force: 'true' } : {} }),
+    api.delete<{ success: boolean; data: { warning: string | null } }>(`/db-access/${id}`, { params: force ? { force: 'true' } : {}, timeout: 90_000 }),
   // The newest `limit` sessions of an access, and how many it has
   sessions: (id: string, limit?: number) => api.get<{ success: boolean; data: { sessions: AccessSession[]; total: number } }>(
     `/db-access/${id}/sessions`, { params: limit ? { limit } : undefined }),

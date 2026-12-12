@@ -251,14 +251,50 @@ export async function updateBackendUser(config: ConnectionConfig, user: string, 
   await setBackendState(config, { user, host }, g, 'ACTIVE');
 }
 
-export async function dropBackendUser(config: ConnectionConfig, user: string, host: string): Promise<void> {
-  await withAdmin(config, async (c) => {
+/** How long dropping the database user behind an access may take, connecting included, before it is given up */
+export const DROP_USER_TIMEOUT_MS = 45_000;
+/** How long one statement of it may wait for a lock (seconds). MySQL's default is a year */
+const DROP_USER_LOCK_WAIT_S = 15;
+
+/**
+ * Drop the database user behind an access, after ending what it still runs on the database (the gateway only ends
+ * its side of a session). Gives up after `timeoutMs`: a DROP USER waiting on a lock must not hold the request
+ * that asked for it (and the page) for ever. DROP USER IF EXISTS, so trying again is safe.
+ */
+export async function dropBackendUser(
+  config: ConnectionConfig, user: string, host: string, timeoutMs = DROP_USER_TIMEOUT_MS,
+): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new ProvisionError(
+      `the database did not finish dropping it within ${Math.round(timeoutMs / 1000)} seconds (it may be waiting on a lock)`,
+    )), timeoutMs);
+  });
+  const drop = withAdmin(config, async (c) => {
+    const timeout = Math.max(1000, timeoutMs - 1000);
     try {
-      await c.query('DROP USER IF EXISTS ?@?', [user, host]);
+      await c.query(`SET SESSION lock_wait_timeout = ${DROP_USER_LOCK_WAIT_S}`).catch(() => undefined);
+      // Its own threads, which the gateway closing its side may leave running for a while (a long query).
+      // Needs PROCESS / CONNECTION_ADMIN; without them the user is dropped all the same
+      const [threads] = await c.query<mysql2.RowDataPacket[]>(
+        { sql: 'SELECT ID FROM information_schema.PROCESSLIST WHERE USER = ?', timeout }, [user],
+      ).catch(() => [[] as mysql2.RowDataPacket[]]);
+      for (const t of threads) {
+        const id = Number(t.ID);
+        if (Number.isSafeInteger(id) && id > 0) await c.query({ sql: `KILL ${id}`, timeout }).catch(() => undefined);
+      }
+      await c.query({ sql: 'DROP USER IF EXISTS ?@?', timeout }, [user, host]);
     } catch (e) {
       throw explain(e);
     }
   });
+  // Settled after the deadline: nothing is waiting for it any more
+  drop.catch(() => undefined);
+  try {
+    await Promise.race([drop, deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** Tables of a database, for choosing some */
