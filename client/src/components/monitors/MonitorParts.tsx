@@ -5,7 +5,7 @@ import { Button } from '../ui/Button'
 import { Input } from '../ui/Input'
 import { LineChart } from '../ui/LineChart'
 import { toast } from '../../store/toast.store'
-import { cn, getApiErrorMessage } from '../../lib/utils'
+import { cn, formatBytes, getApiErrorMessage } from '../../lib/utils'
 import {
   monitorsApi, formatMonitorValue, LEVEL_STYLE,
   type MonitorView, type MonitorRange, type MonitorLevel,
@@ -40,22 +40,67 @@ export function MonitorDetail({ m }: { m: MonitorView }) {
           {d.limitedView && <p className="mt-1 text-amber-600">Only some sessions are visible. {m.privilegeHint}</p>}
         </div>
       )}
-      {m.kind === 'LONG_QUERIES' && (
+      {(m.kind === 'LONG_QUERIES' || m.kind === 'LOCK_WAITS' || m.kind === 'PG_IDLE_IN_TX') && (
         d.queries?.length ? (
           <div>
-            <p className="mb-1 font-medium text-gray-700">Running now ({d.running})</p>
+            <p className="mb-1 font-medium text-gray-700">
+              {m.kind === 'LOCK_WAITS' ? 'Waiting for a lock' : m.kind === 'PG_IDLE_IN_TX' ? 'Idle in a transaction' : 'Running now'}
+              {d.running !== undefined ? ` (${d.running})` : ''}
+            </p>
             <ul className="space-y-1">
               {d.queries.map((q) => (
                 <li key={q.id} className="rounded bg-gray-50 p-1.5">
                   <span className="font-medium">{q.seconds} s</span>
                   <span className="text-gray-400"> · {q.user ?? '?'}{q.db ? `@${q.db}` : ''}{q.state ? ` · ${q.state}` : ''}</span>
+                  {!!q.blockedBy?.length && <span className="text-amber-600"> · blocked by pid {q.blockedBy.join(', ')}</span>}
                   <div className="mt-0.5 font-mono text-gray-700 break-all">{q.query}</div>
                 </li>
               ))}
             </ul>
             {d.limitedView && <p className="mt-1 text-amber-600">{m.privilegeHint}</p>}
           </div>
-        ) : m.lastValue !== null && <p>No statement running.</p>
+        ) : m.lastValue !== null && <p>{m.kind === 'LOCK_WAITS' && d.rowLockWaits ? `${d.rowLockWaits} waiting for row locks.` : 'None right now.'}</p>
+      )}
+      {m.kind === 'LOCK_WAITS' && d.rowLockWaits !== undefined && !!d.queries?.length && (
+        <p>Row lock waits: <b>{d.rowLockWaits}</b> · table/metadata lock waits: <b>{d.tableLockWaits ?? 0}</b></p>
+      )}
+      {(m.kind === 'DEADLOCKS' || m.kind === 'SLOW_QUERIES') && d.total !== undefined && (
+        <p>
+          {d.total} since the server started
+          {m.kind === 'SLOW_QUERIES' && d.longQueryTime !== undefined && <> · counted when slower than long_query_time ({d.longQueryTime} s)</>}
+        </p>
+      )}
+      {m.kind === 'CACHE_MISS' && d.requests !== undefined && (
+        <p>{d.reads} of {d.requests} reads went to disk since the last check.</p>
+      )}
+      {m.kind === 'REPLICATION_LAG' && d.role && (
+        <div className="space-y-0.5">
+          <p>Role: <b>{d.role}</b>{d.source ? ` of ${d.source}` : ''}{d.stopped && <span className="text-red-600"> · {d.stopped}</span>}</p>
+          {d.lastError && <p className="font-mono text-red-600 break-words">{d.lastError}</p>}
+          {d.replicas?.map((r, i) => (
+            <p key={i} className="font-mono">{r.name || r.addr || 'replica'}: {r.state ?? '?'}{r.lag != null ? `, ${Math.round(r.lag)} s behind` : ''}</p>
+          ))}
+        </div>
+      )}
+      {m.kind === 'REPLICATION_LAG' && m.level === 'NOT_APPLICABLE' && <p>This server is not a replica and has no replicas.</p>}
+      {m.kind === 'DB_SIZE_GROWTH' && d.sizeBytes !== undefined && (
+        <p>
+          Size now <b>{formatBytes(d.sizeBytes)}</b>
+          {d.sizeBefore !== undefined && <> · {formatBytes(d.sizeBefore)} 24 h ago</>}
+          {d.bytesPerDay !== undefined && d.bytesPerDay > 0 && <> · about {formatBytes(d.bytesPerDay)} a day</>}
+          {d.diskBytes !== undefined && <> · disk {formatBytes(d.diskBytes)}</>}
+          {d.daysLeft !== undefined && <span className={d.daysLeft < 30 ? 'text-red-600' : ''}> · full in about {Math.max(0, Math.round(d.daysLeft))} days</span>}
+        </p>
+      )}
+      {m.kind === 'PG_WRAPAROUND' && d.age !== undefined && (
+        <p>Oldest transaction ID age <b>{d.age.toLocaleString()}</b>{d.database ? ` in ${d.database}` : ''}. A VACUUM (FREEZE) of that database brings it down.</p>
+      )}
+      {m.kind === 'REDIS_MEMORY' && d.used !== undefined && (
+        <p>
+          {formatBytes(d.used)}{d.max ? ` of ${formatBytes(d.max)}` : ' used, no maxmemory set'}
+          {d.policy && <> · policy {d.policy}</>}
+          {!!d.evicted && <span className="text-amber-600"> · {d.evicted} keys evicted since the last check</span>}
+        </p>
       )}
       {!!d.accesses?.length && (
         <div>
@@ -76,9 +121,10 @@ export function MonitorSettingsModal({ m, connectionId, onClose }: { m: MonitorV
   const [enabled, setEnabled] = useState(m.enabled)
   const [warnAt, setWarnAt] = useState(String(m.warnAt ?? ''))
   const [critAt, setCritAt] = useState(String(m.critAt ?? ''))
+  const [diskGb, setDiskGb] = useState(m.options?.diskBytes ? String(Math.round((m.options.diskBytes / 1024 ** 3) * 10) / 10) : '')
   const num = (s: string) => (s.trim() === '' ? null : Number(s))
   const save = useMutation({
-    mutationFn: (body: { enabled?: boolean; warnAt?: number | null; critAt?: number | null }) => monitorsApi.update(connectionId, m.kind, body),
+    mutationFn: (body: { enabled?: boolean; warnAt?: number | null; critAt?: number | null; options?: { diskBytes?: number | null } }) => monitorsApi.update(connectionId, m.kind, body),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['monitors'] })
       toast.success('Monitor saved')
@@ -88,7 +134,9 @@ export function MonitorSettingsModal({ m, connectionId, onClose }: { m: MonitorV
   })
   const w = num(warnAt)
   const c = num(critAt)
+  const disk = num(diskGb)
   const invalid = (w !== null && !Number.isFinite(w)) || (c !== null && !Number.isFinite(c)) || (w !== null && c !== null && w > c)
+    || (disk !== null && !(disk > 0))
   const unit = m.unit === 'count' ? '' : ` (${m.unit})`
   return (
     <Modal open onClose={onClose} title={m.label}>
@@ -102,7 +150,17 @@ export function MonitorSettingsModal({ m, connectionId, onClose }: { m: MonitorV
           <Input label={`Warning at${unit}`} type="number" min={0} value={warnAt} onChange={(e) => setWarnAt(e.target.value)} hint={`Default ${m.defaults.warnAt}`} />
           <Input label={`Critical at${unit}`} type="number" min={0} value={critAt} onChange={(e) => setCritAt(e.target.value)} hint={`Default ${m.defaults.critAt}`} />
         </div>
-        {invalid && <p className="text-xs text-red-600">The warning level must be a number no higher than the critical level.</p>}
+        {m.kind === 'DB_SIZE_GROWTH' && (
+          <Input
+            label="Disk size (GB)"
+            type="number"
+            min={0}
+            value={diskGb}
+            onChange={(e) => setDiskGb(e.target.value)}
+            hint="The disk the database is on. Set it for a “full in N days” estimate: under 30 days is a warning, under 7 critical."
+          />
+        )}
+        {invalid && <p className="text-xs text-red-600">The warning level must be a number no higher than the critical level, and the disk size above 0.</p>}
         <div className="flex items-center justify-between pt-2">
           <Button
             variant="ghost"
@@ -121,6 +179,7 @@ export function MonitorSettingsModal({ m, connectionId, onClose }: { m: MonitorV
                 // The defaults are stored as "no own value", so later changes to the defaults still apply
                 warnAt: w === m.defaults.warnAt ? null : w,
                 critAt: c === m.defaults.critAt ? null : c,
+                ...(m.kind === 'DB_SIZE_GROWTH' ? { options: { diskBytes: disk === null ? null : Math.round(disk * 1024 ** 3) } } : {}),
               })}
             >
               Save

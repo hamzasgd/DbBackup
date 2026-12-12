@@ -137,8 +137,8 @@ async function collect(conn: Conn, monitors: Monitor[], beats: { status: string;
       switch (conn.type) {
         case 'MYSQL':
         case 'MARIADB': read = await collectMySQL(config, dbKinds, prev); break;
-        case 'POSTGRESQL': read = await collectPostgres(config, dbKinds); break;
-        case 'REDIS': read = await collectRedis(config, dbKinds); break;
+        case 'POSTGRESQL': read = await collectPostgres(config, dbKinds, prev); break;
+        case 'REDIS': read = await collectRedis(config, dbKinds, prev); break;
         default: read = new Map();
       }
       for (const [k, r] of read) out.set(k, r);
@@ -172,9 +172,32 @@ export async function accessReading(connectionId: string): Promise<Reading> {
   return { value: rows[0].percent, detail: { accesses: rows.slice(0, 5) } };
 }
 
+/** Days until full at which database growth is a warning, and critical */
+export const DISK_DAYS_WARN = 30;
+export const DISK_DAYS_CRIT = 7;
+
+/**
+ * Database growth with the disk size set (options.diskBytes): the days left at the growth of the last 24 hours, and
+ * a floor from them, whatever the growth in %.
+ */
+export function withDiskEstimate(reading: Reading, options: unknown): Reading {
+  const diskBytes = (options as { diskBytes?: unknown } | null)?.diskBytes;
+  const d = reading.detail;
+  if (typeof diskBytes !== 'number' || diskBytes <= 0 || !d || typeof d.sizeBytes !== 'number') return reading;
+  const free = diskBytes - d.sizeBytes;
+  const perDay = typeof d.bytesPerDay === 'number' ? d.bytesPerDay : null;
+  const detail = { ...d, diskBytes };
+  if (free <= 0) return { ...reading, detail: { ...detail, daysLeft: 0 }, floor: 'CRITICAL' };
+  if (reading.value === null || perDay === null || perDay <= 0) return { ...reading, detail };
+  const daysLeft = Math.round((free / perDay) * 10) / 10;
+  const floor = daysLeft < DISK_DAYS_CRIT ? 'CRITICAL' : daysLeft < DISK_DAYS_WARN ? 'WARNING' : undefined;
+  return { ...reading, detail: { ...detail, daysLeft }, floor: floor ?? reading.floor };
+}
+
 /** Rate one reading, store it, and tell of it if the level changed. True if an alert was sent. */
-async function applyReading(conn: Conn, m: Monitor, reading: Reading, now: Date): Promise<boolean> {
+async function applyReading(conn: Conn, m: Monitor, raw: Reading, now: Date): Promise<boolean> {
   const kind = m.kind as MonitorKind;
+  const reading = kind === 'DB_SIZE_GROWTH' ? withDiskEstimate(raw, m.options) : raw;
   const { warnAt, critAt } = thresholds(m);
   const measured: Level = reading.notApplicable
     ? 'NOT_APPLICABLE'
@@ -257,7 +280,12 @@ export function alertPayload(
   if (typeof d.refused === 'number' && d.refused > 0) details['Refused since last check'] = String(d.refused);
   if (Array.isArray(d.queries) && d.queries.length) {
     const q = (d.queries as { user: string | null; seconds: number; query: string }[])[0];
-    details['Longest query'] = `${q.seconds} s by ${q.user ?? '?'}: ${q.query.slice(0, 120)}`;
+    details[kind === 'LONG_QUERIES' ? 'Longest query' : kind === 'PG_IDLE_IN_TX' ? 'Oldest idle transaction' : 'Waiting'] =
+      `${q.seconds} s by ${q.user ?? '?'}: ${q.query.slice(0, 120)}`;
   }
+  if (typeof d.stopped === 'string') details.Replication = d.stopped;
+  if (typeof d.lastError === 'string') details['Last error'] = d.lastError.slice(0, 200);
+  if (typeof d.daysLeft === 'number') details['Full in'] = `about ${Math.max(0, Math.round(d.daysLeft))} days`;
+  if (typeof d.evicted === 'number' && d.evicted > 0) details['Keys evicted since last check'] = String(d.evicted);
   return { event, title, message, details };
 }

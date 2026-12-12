@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { mysqlReadings, type ProcessRow } from './mysql';
+import { mysqlReadings, type MySQLSnapshot, type ProcessRow } from './mysql';
 import { postgresReadings } from './postgres';
 import { redisReadings } from './redis';
 import { errorText } from './types';
@@ -106,5 +106,143 @@ describe('errorText', () => {
     expect(errorText(Object.assign(new Error('Access denied; you need the PROCESS privilege'), { errno: 1227 }))).toMatch(/^Permission denied/);
     expect(errorText(Object.assign(new Error('permission denied for table'), { code: '42501' }))).toMatch(/^Permission denied/);
     expect(errorText(new Error('connect ETIMEDOUT'))).toBe('connect ETIMEDOUT');
+  });
+});
+
+import { missRate, sizeGrowth } from './types';
+
+describe('mysqlReadings (database health)', () => {
+  const snap: MySQLSnapshot = {
+    status: {
+      Threads_connected: '5', Innodb_row_lock_current_waits: '2', Slow_queries: '130', Innodb_buffer_pool_reads: '1500',
+      Innodb_buffer_pool_read_requests: '101000', Open_files: '900',
+    },
+    maxConnections: 100,
+    ownId: 1,
+    processes: [
+      proc(1, 'dbbackup', 'Query', 0, 'SELECT ...'),
+      { ...proc(20, 'app', 'Query', 40, 'SELECT * FROM orders'), STATE: 'Waiting for table metadata lock' },
+      { ...proc(21, 'dba', 'Query', 41, 'ALTER TABLE orders ADD x INT'), STATE: 'altering table' },
+    ],
+    openFilesLimit: 1000,
+    longQueryTime: 10,
+    deadlocksTotal: 12,
+    sizeBytes: 1000,
+    replica: null,
+    now: 0,
+  };
+  const prev = {
+    DEADLOCKS: { total: 10 }, SLOW_QUERIES: { total: 100 },
+    CACHE_MISS: { readsTotal: 1000, requestsTotal: 1000 },
+  };
+  const read = (kinds: Parameters<typeof mysqlReadings>[1], s: Partial<MySQLSnapshot> = {}) =>
+    mysqlReadings({ ...snap, ...s }, kinds, prev);
+
+  it('counts row lock waits and statements queued behind a metadata lock', () => {
+    const r = read(['LOCK_WAITS']).get('LOCK_WAITS')!;
+    expect(r.value).toBe(3);
+    expect(r.detail).toMatchObject({ rowLockWaits: 2, tableLockWaits: 1 });
+    expect((r.detail!.queries as { id: number }[]).map((q) => q.id)).toEqual([20]);
+  });
+  it('counts deadlocks and slow queries since the last check', () => {
+    const r = read(['DEADLOCKS', 'SLOW_QUERIES']);
+    expect(r.get('DEADLOCKS')!.value).toBe(2);
+    expect(r.get('SLOW_QUERIES')).toMatchObject({ value: 30, detail: { total: 130, longQueryTime: 10 } });
+  });
+  it('cannot count deadlocks where the server does not', () => {
+    expect(read(['DEADLOCKS'], { deadlocksTotal: null }).get('DEADLOCKS')!.error).toMatch(/lock_deadlocks/);
+  });
+  it('rates reads from disk on the counters\' growth', () => {
+    expect(read(['CACHE_MISS']).get('CACHE_MISS')!.value).toBe(0.5);
+  });
+  it('rates open files against the limit', () => {
+    expect(read(['OPEN_FILES']).get('OPEN_FILES')).toMatchObject({ value: 90, detail: { open: 900, max: 1000 } });
+  });
+  it('replication: not used without replication, critical when a thread stopped', () => {
+    expect(read(['REPLICATION_LAG']).get('REPLICATION_LAG')).toMatchObject({ value: null, notApplicable: true });
+    const ok = read(['REPLICATION_LAG'], { replica: { Replica_IO_Running: 'Yes', Replica_SQL_Running: 'Yes', Seconds_Behind_Source: 42, Source_Host: 'db1', Source_Port: 3306 } }).get('REPLICATION_LAG')!;
+    expect(ok).toMatchObject({ value: 42, detail: { role: 'replica', source: 'db1:3306' } });
+    expect(ok.floor).toBeUndefined();
+    const stopped = read(['REPLICATION_LAG'], { replica: { Slave_IO_Running: 'Yes', Slave_SQL_Running: 'No', Seconds_Behind_Master: null, Last_SQL_Error: 'Duplicate entry' } }).get('REPLICATION_LAG')!;
+    expect(stopped).toMatchObject({ value: 0, floor: 'CRITICAL', detail: { stopped: 'SQL thread No', lastError: 'Duplicate entry' } });
+  });
+  it('a failed extra read makes only its monitor unknown', () => {
+    const r = read(['REPLICATION_LAG', 'OPEN_FILES'], { errors: { REPLICATION_LAG: 'Permission denied: need REPLICATION CLIENT' } });
+    expect(r.get('REPLICATION_LAG')!.error).toMatch(/REPLICATION CLIENT/);
+    expect(r.get('OPEN_FILES')!.value).toBe(90);
+  });
+});
+
+describe('postgresReadings (database health)', () => {
+  const base = { maxConnections: 100, reserved: 3, sessions: [], active: [], now: 0 };
+  it('lists lock waits with who blocks them, and the oldest idle transaction', () => {
+    const r = postgresReadings({
+      ...base,
+      lockWaits: [{ pid: 9, usename: 'app', datname: 'shop', seconds: 12, query: 'UPDATE t', wait: 'Lock', blockedBy: [7] }],
+      idleInTx: [{ pid: 7, usename: 'report', datname: 'shop', seconds: 700.4, query: 'BEGIN; UPDATE t', wait: null }],
+    }, ['LOCK_WAITS', 'PG_IDLE_IN_TX']);
+    expect(r.get('LOCK_WAITS')!.value).toBe(1);
+    expect((r.get('LOCK_WAITS')!.detail!.queries as { blockedBy: number[] }[])[0].blockedBy).toEqual([7]);
+    expect(r.get('PG_IDLE_IN_TX')!.value).toBe(700);
+  });
+  it('deadlocks and reads from disk from pg_stat_database', () => {
+    const r = postgresReadings({ ...base, dbStats: { blks_hit: '99000', blks_read: '2000', deadlocks: '4' } }, ['DEADLOCKS', 'CACHE_MISS'],
+      { DEADLOCKS: { total: 1 }, CACHE_MISS: { readsTotal: 1000, requestsTotal: 51000 } });
+    expect(r.get('DEADLOCKS')!.value).toBe(3);
+    expect(r.get('CACHE_MISS')!.value).toBe(2);
+  });
+  it('transaction ID age as a share of 2^31', () => {
+    expect(postgresReadings({ ...base, wraparound: { age: 2 ** 30, datname: 'shop' } }, ['PG_WRAPAROUND']).get('PG_WRAPAROUND'))
+      .toMatchObject({ value: 50, detail: { database: 'shop' } });
+  });
+  it('replication as a standby, a primary with replicas, or neither', () => {
+    const r = (replication: Parameters<typeof postgresReadings>[0]['replication']) => postgresReadings({ ...base, replication }, ['REPLICATION_LAG']).get('REPLICATION_LAG')!;
+    expect(r({ role: 'primary', replicas: [] }).notApplicable).toBe(true);
+    expect(r({ role: 'standby', lag: 12.6, receiving: true })).toMatchObject({ value: 13, detail: { role: 'standby' } });
+    expect(r({ role: 'standby', lag: null, receiving: false }).floor).toBe('CRITICAL');
+    expect(r({ role: 'primary', replicas: [{ name: 'r1', addr: '10.0.0.2', state: 'streaming', lag: 4 }, { name: 'r2', addr: null, state: 'catchup', lag: 90 }] }))
+      .toMatchObject({ value: 90, floor: 'WARNING' });
+  });
+});
+
+describe('redisReadings (memory)', () => {
+  it('rates memory against maxmemory, and an eviction is at least a warning', () => {
+    const r = redisReadings({ used_memory: '850', maxmemory: '1000', maxmemory_policy: 'allkeys-lru', evicted_keys: '12' }, ['REDIS_MEMORY'], { REDIS_MEMORY: { evictedTotal: 10 } }).get('REDIS_MEMORY')!;
+    expect(r).toMatchObject({ value: 85, floor: 'WARNING', detail: { evicted: 2, policy: 'allkeys-lru' } });
+  });
+  it('does not apply without maxmemory', () => {
+    expect(redisReadings({ used_memory: '850', maxmemory: '0' }, ['REDIS_MEMORY']).get('REDIS_MEMORY')!.notApplicable).toBe(true);
+  });
+});
+
+describe('sizeGrowth', () => {
+  const H = 3_600_000;
+  it('keeps one point an hour and rates once 24 hours are covered', () => {
+    let detail: Record<string, unknown> | undefined;
+    let r = sizeGrowth(1000, detail, 0);
+    expect(r.value).toBeNull();
+    expect(r.error).toMatch(/0 h so far/);
+    detail = r.detail;
+    for (let h = 1; h <= 24; h++) {
+      r = sizeGrowth(1000 + h * 10, detail, h * H);
+      detail = r.detail;
+      // a reading inside the hour adds no point
+      detail = sizeGrowth(1000 + h * 10, detail, h * H + 60_000).detail;
+    }
+    expect(r.value).toBeCloseTo(24, 0);
+    expect(r.detail).toMatchObject({ sizeBytes: 1240, sizeBefore: 1000, bytesPerDay: 240 });
+    expect((detail!.points as unknown[]).length).toBe(25);
+    // Points older than 26 hours are dropped
+    expect((sizeGrowth(2000, detail, 40 * H).detail!.points as unknown[]).length).toBeLessThan(25);
+  });
+});
+
+describe('missRate', () => {
+  it('needs a previous reading, and enough reads to judge', () => {
+    expect(missRate(10, 100, null).error).toMatch(/next check/);
+    expect(missRate(20, 500, { readsTotal: 10, requestsTotal: 100 }).value).toBe(0);
+    expect(missRate(110, 2100, { readsTotal: 10, requestsTotal: 100 }).value).toBe(5);
+    // counters reset by a restart
+    expect(missRate(50, 2000, { readsTotal: 1000, requestsTotal: 90000 }).value).toBe(2.5);
   });
 });

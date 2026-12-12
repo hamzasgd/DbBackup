@@ -241,7 +241,9 @@ export const MCP_TOOLS: McpToolDef[] = [
   },
   {
     name: 'monitor_status',
-    description: 'Database monitors (connections in use, long-running queries, response time, database accesses at their limit): '
+    description: 'Database monitors (connections in use, long-running queries, lock waits, deadlocks, slow queries, response time, '
+      + 'reads from disk, replication lag, database growth, open files, PostgreSQL idle transactions and transaction ID age, '
+      + 'Redis memory, database accesses at their limit): '
       + 'each one\'s level (OK, WARNING, CRITICAL, UNKNOWN), value and thresholds. With connectionId, that connection only.',
     scope: 'read',
     inputSchema: {

@@ -192,4 +192,8 @@ export const monitorUpdateSchema = z.object({
   enabled: z.boolean().optional(),
   warnAt: monitorThreshold,
   critAt: monitorThreshold,
+  options: z.object({
+    // Database growth: the disk the database is on, for a "full in N days" estimate; null clears it
+    diskBytes: z.number().int().positive().max(1e16).nullable().optional(),
+  }).strict().optional(),
 }).strict();

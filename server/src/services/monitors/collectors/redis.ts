@@ -1,10 +1,11 @@
 import { RedisEngine } from '../../engines/nosql.engine';
 import type { ConnectionConfig } from '../../engines/base.engine';
 import type { MonitorKind } from '../registry';
-import { STATEMENT_TIMEOUT_MS, pct, toNum, type Readings } from './types';
+import { counterDelta } from '../evaluate';
+import { STATEMENT_TIMEOUT_MS, pct, toNum, type PrevDetails, type Readings } from './types';
 
 /** Turn Redis INFO fields into readings. Pure, for tests. */
-export function redisReadings(info: Record<string, string>, kinds: MonitorKind[]): Readings {
+export function redisReadings(info: Record<string, string>, kinds: MonitorKind[], prev: PrevDetails = {}): Readings {
   const out: Readings = new Map();
   if (kinds.includes('CONNECTIONS')) {
     const clients = toNum(info.connected_clients);
@@ -19,11 +20,27 @@ export function redisReadings(info: Record<string, string>, kinds: MonitorKind[]
       });
     }
   }
+  if (kinds.includes('REDIS_MEMORY')) {
+    const used = toNum(info.used_memory);
+    const max = toNum(info.maxmemory);
+    const evictedTotal = toNum(info.evicted_keys) ?? 0;
+    const evicted = counterDelta(toNum(prev.REDIS_MEMORY?.evictedTotal), evictedTotal);
+    if (used === null) out.set('REDIS_MEMORY', { value: null, error: 'Redis did not report used_memory' });
+    else if (!max) out.set('REDIS_MEMORY', { value: null, notApplicable: true, detail: { used, evictedTotal } });
+    else {
+      out.set('REDIS_MEMORY', {
+        value: pct(used, max),
+        floor: evicted > 0 ? 'WARNING' : undefined,
+        detail: { used, max, policy: info.maxmemory_policy, evicted, evictedTotal },
+      });
+    }
+  }
   return out;
 }
 
-export async function collectRedis(config: ConnectionConfig, kinds: MonitorKind[]): Promise<Readings> {
+export async function collectRedis(config: ConnectionConfig, kinds: MonitorKind[], prev: PrevDetails = {}): Promise<Readings> {
   // maxclients is in INFO clients on Redis 7+; older servers only answer CONFIG GET
-  const info = await new RedisEngine(config).info(['clients', 'stats'], ['maxclients'], STATEMENT_TIMEOUT_MS);
-  return redisReadings(info, kinds);
+  const sections = ['clients', 'stats', ...(kinds.includes('REDIS_MEMORY') ? ['memory'] : [])];
+  const info = await new RedisEngine(config).info(sections, ['maxclients'], STATEMENT_TIMEOUT_MS);
+  return redisReadings(info, kinds, prev);
 }

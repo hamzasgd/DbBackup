@@ -1,5 +1,5 @@
 import { Router, Response, NextFunction } from 'express';
-import type { Monitor } from '@prisma/client';
+import type { Monitor, Prisma } from '@prisma/client';
 import { authenticate, AuthRequest } from '../middleware/auth.middleware';
 import { validate } from '../middleware/validate.middleware';
 import { monitorUpdateSchema } from '../middleware/validation.schemas';
@@ -44,6 +44,7 @@ export function view(m: Monitor) {
     lastDetail: m.lastDetail,
     lastError: m.lastError,
     lastCheckedAt: m.lastCheckedAt,
+    options: (m.options ?? {}) as Record<string, unknown>,
   };
 }
 
@@ -126,18 +127,24 @@ router.put('/connection/:connectionId/:kind', validate(monitorUpdateSchema), asy
     if (!isMonitorKind(kind) || !kindsFor(conn.type).includes(kind)) throw new AppError('This monitor does not fit this connection', 400);
     await ensureMonitors(conn);
     const current = await prisma.monitor.findUniqueOrThrow({ where: { connectionId_kind: { connectionId: conn.id, kind } } });
-    const body = req.body as { enabled?: boolean; warnAt?: number | null; critAt?: number | null };
-    const data: { enabled?: boolean; warnAt?: number | null; critAt?: number | null; level?: string; calmChecks?: number } = {};
+    const body = req.body as { enabled?: boolean; warnAt?: number | null; critAt?: number | null; options?: { diskBytes?: number | null } };
+    const data: { enabled?: boolean; warnAt?: number | null; critAt?: number | null; level?: string; calmChecks?: number; options?: Prisma.InputJsonValue } = {};
     if (body.enabled !== undefined) data.enabled = body.enabled;
     if (body.warnAt !== undefined) data.warnAt = body.warnAt;
     if (body.critAt !== undefined) data.critAt = body.critAt;
+    if (body.options !== undefined) {
+      if (body.options.diskBytes !== undefined && kind !== 'DB_SIZE_GROWTH') throw new AppError('Only database growth takes a disk size', 400);
+      const merged: Record<string, unknown> = { ...((current.options ?? {}) as Record<string, unknown>), ...body.options };
+      for (const k of Object.keys(merged)) if (merged[k] === null) delete merged[k];
+      data.options = merged as Prisma.InputJsonValue;
+    }
     const t = thresholds({ kind, warnAt: data.warnAt !== undefined ? data.warnAt : current.warnAt, critAt: data.critAt !== undefined ? data.critAt : current.critAt });
     if (t.warnAt !== null && t.critAt !== null && t.warnAt > t.critAt) throw new AppError('The warning level must not be above the critical level', 400);
     // A monitor turned back on starts again from nothing, rather than from what it read before it was off
     if (body.enabled === true && !current.enabled) { data.level = 'UNKNOWN'; data.calmChecks = 0; }
     const updated = await prisma.monitor.update({ where: { id: current.id }, data });
     await logAuditReq(req, req.user!.userId, 'MONITOR_UPDATE', 'connection', {
-      connectionId: conn.id, name: conn.name, monitor: kind, enabled: updated.enabled, warnAt: updated.warnAt, critAt: updated.critAt,
+      connectionId: conn.id, name: conn.name, monitor: kind, enabled: updated.enabled, warnAt: updated.warnAt, critAt: updated.critAt, options: updated.options,
     });
     res.json({ success: true, data: view(updated) });
   } catch (err) { next(err); }

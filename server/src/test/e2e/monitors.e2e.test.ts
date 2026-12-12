@@ -1,11 +1,11 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import * as mysql2 from 'mysql2/promise';
 import { Client as PgClient } from 'pg';
 import { Redis } from 'ioredis';
 import { collectMySQL } from '../../services/monitors/collectors/mysql';
 import { collectPostgres } from '../../services/monitors/collectors/postgres';
 import { collectRedis } from '../../services/monitors/collectors/redis';
-import { MARIADB, PG, REDIS, engineConfig, myAdmin, uniq } from './helpers';
+import { MARIADB, PG, REDIS, engineConfig, myAdmin, pgCreateDb, pgDropDb, uniq } from './helpers';
 
 /** The monitor collectors against real servers: counts move with real sessions, and slow statements are seen. */
 
@@ -119,6 +119,175 @@ describe.skipIf(!REDIS)('Redis monitors', () => {
       expect(d1.max).toBeGreaterThan(0);
     } finally {
       extra.forEach((r) => r.disconnect());
+    }
+  });
+});
+
+describe.skipIf(!MARIADB)('MySQL/MariaDB health monitors', () => {
+  const db = uniq('e2e_mon');
+  const cfg = engineConfig('MARIADB', MARIADB!, db);
+  const open = () => mysql2.createConnection({
+    host: MARIADB!.hostname, port: Number(MARIADB!.port), user: decodeURIComponent(MARIADB!.username), password: decodeURIComponent(MARIADB!.password), database: db,
+  });
+
+  beforeAll(async () => {
+    await myAdmin((c) => c.query(`CREATE DATABASE \`${db}\`; CREATE TABLE \`${db}\`.t (id INT PRIMARY KEY, v INT) ENGINE=InnoDB; INSERT INTO \`${db}\`.t VALUES (1,0),(2,0)`));
+  });
+  afterAll(async () => {
+    await myAdmin((c) => c.query(`DROP DATABASE IF EXISTS \`${db}\``));
+  });
+
+  it('sees a statement waiting for a row lock', async () => {
+    const a = await open();
+    const b = await open();
+    try {
+      await a.query('START TRANSACTION');
+      await a.query('UPDATE t SET v = 1 WHERE id = 1');
+      const waiting = b.query('UPDATE t SET v = 2 WHERE id = 1').catch(() => undefined);
+      await sleep(500);
+      const r = (await collectMySQL(cfg, ['LOCK_WAITS'], {})).get('LOCK_WAITS')!;
+      expect(r.value).toBeGreaterThanOrEqual(1);
+      expect((r.detail as { rowLockWaits: number }).rowLockWaits).toBeGreaterThanOrEqual(1);
+      await a.query('ROLLBACK');
+      await waiting;
+    } finally {
+      await a.end();
+      await b.end();
+    }
+  });
+
+  it('counts a deadlock since the last check', async () => {
+    const first = (await collectMySQL(cfg, ['DEADLOCKS'], {})).get('DEADLOCKS')!;
+    const a = await open();
+    const b = await open();
+    try {
+      await a.query('START TRANSACTION');
+      await b.query('START TRANSACTION');
+      await a.query('UPDATE t SET v = v + 1 WHERE id = 1');
+      await b.query('UPDATE t SET v = v + 1 WHERE id = 2');
+      const x = a.query('UPDATE t SET v = v + 1 WHERE id = 2').catch((e: Error) => e);
+      await sleep(200);
+      const y = b.query('UPDATE t SET v = v + 1 WHERE id = 1').catch((e: Error) => e);
+      const results = await Promise.all([x, y]);
+      expect(results.some((r) => r instanceof Error && /deadlock/i.test(r.message))).toBe(true);
+      await a.query('ROLLBACK');
+      await b.query('ROLLBACK');
+    } finally {
+      await a.end();
+      await b.end();
+    }
+    const after = (await collectMySQL(cfg, ['DEADLOCKS'], { DEADLOCKS: first.detail })).get('DEADLOCKS')!;
+    expect(after.value).toBeGreaterThanOrEqual(1);
+  });
+
+  it('counts slow queries, reads cache misses, open files and size, and says replication is not used', async () => {
+    const first = await collectMySQL(cfg, ['SLOW_QUERIES', 'CACHE_MISS', 'OPEN_FILES', 'DB_SIZE_GROWTH', 'REPLICATION_LAG'], {});
+    expect(first.get('CACHE_MISS')!.error).toMatch(/next check/);
+    expect(first.get('OPEN_FILES')!.value).toBeGreaterThan(0);
+    expect((first.get('DB_SIZE_GROWTH')!.detail as { sizeBytes: number }).sizeBytes).toBeGreaterThan(0);
+    expect(first.get('DB_SIZE_GROWTH')!.error).toMatch(/24 hours/);
+    expect(first.get('REPLICATION_LAG')!.notApplicable).toBe(true);
+    const c = await open();
+    try {
+      await c.query('SET SESSION long_query_time = 0.1');
+      await c.query('SELECT SLEEP(0.3)');
+    } finally {
+      await c.end();
+    }
+    const prev = Object.fromEntries([...first].map(([k, v]) => [k, v.detail]));
+    const second = await collectMySQL(cfg, ['SLOW_QUERIES', 'CACHE_MISS'], prev);
+    expect(second.get('SLOW_QUERIES')!.value).toBeGreaterThanOrEqual(1);
+    expect(second.get('CACHE_MISS')!.value).toBeGreaterThanOrEqual(0);
+  });
+});
+
+describe.skipIf(!PG)('PostgreSQL health monitors', () => {
+  const db = uniq('e2e_mon');
+  const cfg = engineConfig('POSTGRESQL', PG!, db);
+  const open = async () => {
+    const c = new PgClient({ host: PG!.hostname, port: Number(PG!.port), user: decodeURIComponent(PG!.username), password: decodeURIComponent(PG!.password), database: db });
+    await c.connect();
+    return c;
+  };
+  beforeAll(async () => {
+    await pgCreateDb(db);
+    const c = await open();
+    await c.query('CREATE TABLE t (id int PRIMARY KEY, v int); INSERT INTO t VALUES (1, 0), (2, 0)');
+    await c.end();
+  });
+  afterAll(() => pgDropDb(db));
+
+  it('sees a lock wait with the session blocking it, and the idle transaction holding it', async () => {
+    const a = await open();
+    const b = await open();
+    try {
+      await a.query('BEGIN');
+      await a.query('UPDATE t SET v = 1 WHERE id = 1');
+      const waiting = b.query('UPDATE t SET v = 2 WHERE id = 1').catch(() => undefined);
+      await sleep(1500);
+      const r = await collectPostgres(cfg, ['LOCK_WAITS', 'PG_IDLE_IN_TX']);
+      const lw = r.get('LOCK_WAITS')!;
+      expect(lw.value).toBe(1);
+      const blockedBy = (lw.detail as { queries: { blockedBy: number[] }[] }).queries[0].blockedBy;
+      expect(blockedBy).toHaveLength(1);
+      expect(r.get('PG_IDLE_IN_TX')!.value).toBeGreaterThanOrEqual(1);
+      await a.query('ROLLBACK');
+      await waiting;
+    } finally {
+      await a.end();
+      await b.end();
+    }
+  });
+
+  it('counts a deadlock, and reads transaction ID age, size and replication', async () => {
+    const first = await collectPostgres(cfg, ['DEADLOCKS', 'PG_WRAPAROUND', 'DB_SIZE_GROWTH', 'REPLICATION_LAG', 'CACHE_MISS']);
+    expect(first.get('PG_WRAPAROUND')!.value).toBeGreaterThanOrEqual(0);
+    expect(first.get('PG_WRAPAROUND')!.value).toBeLessThan(5);
+    expect((first.get('DB_SIZE_GROWTH')!.detail as { sizeBytes: number }).sizeBytes).toBeGreaterThan(0);
+    expect(first.get('REPLICATION_LAG')!.notApplicable).toBe(true);
+    const a = await open();
+    const b = await open();
+    try {
+      await a.query('BEGIN');
+      await b.query('BEGIN');
+      await a.query('UPDATE t SET v = v + 1 WHERE id = 1');
+      await b.query('UPDATE t SET v = v + 1 WHERE id = 2');
+      const x = a.query('UPDATE t SET v = v + 1 WHERE id = 2').catch((e: Error) => e);
+      await sleep(200);
+      const y = b.query('UPDATE t SET v = v + 1 WHERE id = 1').catch((e: Error) => e);
+      const results = await Promise.all([x, y]);
+      expect(results.some((r) => r instanceof Error && /deadlock/i.test(r.message))).toBe(true);
+      await a.query('ROLLBACK').catch(() => undefined);
+      await b.query('ROLLBACK').catch(() => undefined);
+    } finally {
+      await a.end();
+      await b.end();
+    }
+    // pg_stat_database is updated by the stats collector shortly after
+    let deadlocks = 0;
+    for (let i = 0; i < 20 && deadlocks < 1; i++) {
+      await sleep(500);
+      deadlocks = (await collectPostgres(cfg, ['DEADLOCKS'], { DEADLOCKS: first.get('DEADLOCKS')!.detail })).get('DEADLOCKS')!.value ?? 0;
+    }
+    expect(deadlocks).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe.skipIf(!REDIS)('Redis memory monitor', () => {
+  const cfg = engineConfig('REDIS', REDIS!, '0');
+  it('rates memory against maxmemory, and does not apply without it', async () => {
+    const r = new Redis(REDIS!.toString());
+    const before = String((await r.config('GET', 'maxmemory'))[1]);
+    try {
+      await r.config('SET', 'maxmemory', '100mb');
+      const on = (await collectRedis(cfg, ['REDIS_MEMORY'])).get('REDIS_MEMORY')!;
+      expect(on.value).toBeGreaterThan(0);
+      expect((on.detail as { max: number }).max).toBe(100 * 1024 * 1024);
+      await r.config('SET', 'maxmemory', '0');
+      expect((await collectRedis(cfg, ['REDIS_MEMORY'])).get('REDIS_MEMORY')!.notApplicable).toBe(true);
+    } finally {
+      await r.config('SET', 'maxmemory', before);
+      r.disconnect();
     }
   });
 });

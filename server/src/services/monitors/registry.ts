@@ -6,7 +6,10 @@ import type { DatabaseType } from '@prisma/client';
  * Higher values are worse for every kind: a level is reached when the value is at or above its threshold.
  */
 
-export type MonitorKind = 'CONNECTIONS' | 'LONG_QUERIES' | 'LATENCY' | 'ACCESS_CONNECTIONS';
+export type MonitorKind =
+  | 'CONNECTIONS' | 'LONG_QUERIES' | 'LOCK_WAITS' | 'DEADLOCKS' | 'SLOW_QUERIES' | 'PG_IDLE_IN_TX' | 'LATENCY'
+  | 'CACHE_MISS' | 'REPLICATION_LAG' | 'DB_SIZE_GROWTH' | 'OPEN_FILES' | 'PG_WRAPAROUND' | 'REDIS_MEMORY'
+  | 'ACCESS_CONNECTIONS';
 export type Level = 'OK' | 'WARNING' | 'CRITICAL' | 'UNKNOWN' | 'NOT_APPLICABLE';
 export type Unit = '%' | 's' | 'ms' | 'count';
 
@@ -27,6 +30,7 @@ export interface MonitorDef {
 
 const SQL: DatabaseType[] = ['MYSQL', 'MARIADB', 'POSTGRESQL'];
 const MYSQL_LIKE: DatabaseType[] = ['MYSQL', 'MARIADB'];
+const PG: DatabaseType[] = ['POSTGRESQL'];
 
 export const MONITORS: Record<MonitorKind, MonitorDef> = {
   CONNECTIONS: {
@@ -55,6 +59,54 @@ export const MONITORS: Record<MonitorKind, MonitorDef> = {
     defaultOn: true,
     privilegeHint: 'To see other users\' queries, the database user needs PROCESS (MySQL/MariaDB) or pg_read_all_stats (PostgreSQL)',
   },
+  LOCK_WAITS: {
+    kind: 'LOCK_WAITS',
+    label: 'Lock waits',
+    description: 'Statements waiting right now for a lock another session holds (row locks, and on MySQL/MariaDB also '
+      + 'table and metadata locks, such as everything queued behind an ALTER TABLE).',
+    unit: 'count',
+    engines: SQL,
+    source: 'db',
+    warnAt: 5,
+    critAt: 20,
+    defaultOn: true,
+  },
+  DEADLOCKS: {
+    kind: 'DEADLOCKS',
+    label: 'Deadlocks',
+    description: 'Deadlocks since the last check: two transactions each waiting for the other, one of them rolled back.',
+    unit: 'count',
+    engines: SQL,
+    source: 'db',
+    warnAt: 3,
+    critAt: 10,
+    defaultOn: true,
+  },
+  SLOW_QUERIES: {
+    kind: 'SLOW_QUERIES',
+    label: 'Slow queries',
+    description: 'Statements since the last check that took longer than the server\'s long_query_time (counted even '
+      + 'with the slow query log off). A jump often follows a release that lost an index.',
+    unit: 'count',
+    engines: MYSQL_LIKE,
+    source: 'db',
+    warnAt: 20,
+    critAt: 100,
+    defaultOn: true,
+  },
+  PG_IDLE_IN_TX: {
+    kind: 'PG_IDLE_IN_TX',
+    label: 'Idle in transaction',
+    description: 'How long the oldest session has sat in an open transaction doing nothing, in seconds. It holds '
+      + 'its locks and stops VACUUM from cleaning up.',
+    unit: 's',
+    engines: PG,
+    source: 'db',
+    warnAt: 60,
+    critAt: 600,
+    defaultOn: true,
+    privilegeHint: 'To see other users\' sessions, the database user needs pg_read_all_stats',
+  },
   LATENCY: {
     kind: 'LATENCY',
     label: 'Response time',
@@ -64,6 +116,78 @@ export const MONITORS: Record<MonitorKind, MonitorDef> = {
     source: 'app',
     warnAt: 500,
     critAt: 2000,
+    defaultOn: true,
+  },
+  CACHE_MISS: {
+    kind: 'CACHE_MISS',
+    label: 'Reads from disk',
+    description: 'Share of reads since the last check that missed the memory cache (InnoDB buffer pool / shared '
+      + 'buffers) and went to disk. High means the database needs more memory.',
+    unit: '%',
+    engines: SQL,
+    source: 'db',
+    warnAt: 5,
+    critAt: 20,
+    defaultOn: true,
+  },
+  REPLICATION_LAG: {
+    kind: 'REPLICATION_LAG',
+    label: 'Replication lag',
+    description: 'How far behind a replica is, in seconds; a replica whose replication has stopped is critical. '
+      + 'Not used on a server without replicas.',
+    unit: 's',
+    engines: SQL,
+    source: 'db',
+    warnAt: 30,
+    critAt: 300,
+    defaultOn: true,
+    privilegeHint: 'To read replication status, the database user needs REPLICATION CLIENT (MySQL/MariaDB) or pg_monitor (PostgreSQL)',
+  },
+  DB_SIZE_GROWTH: {
+    kind: 'DB_SIZE_GROWTH',
+    label: 'Database growth',
+    description: 'How much the database grew in the last 24 hours, in %. With the disk size set, also how many days '
+      + 'until it is full (under 30 days: warning, under 7: critical). Counts tables and indexes, not logs.',
+    unit: '%',
+    engines: SQL,
+    source: 'db',
+    warnAt: 25,
+    critAt: 100,
+    defaultOn: true,
+  },
+  OPEN_FILES: {
+    kind: 'OPEN_FILES',
+    label: 'Open files',
+    description: 'Files the server has open as a share of open_files_limit. At the limit, tables cannot be opened.',
+    unit: '%',
+    engines: MYSQL_LIKE,
+    source: 'db',
+    warnAt: 80,
+    critAt: 95,
+    defaultOn: true,
+  },
+  PG_WRAPAROUND: {
+    kind: 'PG_WRAPAROUND',
+    label: 'Transaction ID age',
+    description: 'Age of the oldest unfrozen transaction ID as a share of the 2.1 billion PostgreSQL can count. '
+      + 'Near 100%, PostgreSQL stops taking writes until a VACUUM catches up.',
+    unit: '%',
+    engines: PG,
+    source: 'db',
+    warnAt: 50,
+    critAt: 75,
+    defaultOn: true,
+  },
+  REDIS_MEMORY: {
+    kind: 'REDIS_MEMORY',
+    label: 'Memory used',
+    description: 'Memory Redis uses as a share of maxmemory; any key evicted since the last check is a warning. '
+      + 'Not used when maxmemory is not set.',
+    unit: '%',
+    engines: ['REDIS'],
+    source: 'db',
+    warnAt: 80,
+    critAt: 95,
     defaultOn: true,
   },
   ACCESS_CONNECTIONS: {
@@ -91,6 +215,7 @@ export function kindsFor(type: DatabaseType): MonitorKind[] {
   return MONITOR_KINDS.filter((k) => MONITORS[k].engines.includes(type));
 }
 
+const round1 = (v: number): number => Math.round(v * 10) / 10;
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 
 /** The value in words, for alerts: "142 of 151 connections (94%)" */
@@ -107,6 +232,28 @@ export function describeValue(kind: MonitorKind, value: number | null, detail?: 
       return value > 0 ? `longest statement running ${Math.round(value)} s` : 'no statement running';
     case 'LATENCY':
       return `${Math.round(value)} ms`;
+    case 'LOCK_WAITS':
+      return `${value} statement${value === 1 ? '' : 's'} waiting for a lock`;
+    case 'DEADLOCKS':
+      return `${value} deadlock${value === 1 ? '' : 's'} since the last check`;
+    case 'SLOW_QUERIES':
+      return `${value} slow quer${value === 1 ? 'y' : 'ies'} since the last check`;
+    case 'PG_IDLE_IN_TX':
+      return value > 0 ? `a transaction idle for ${Math.round(value)} s` : 'no idle transaction';
+    case 'CACHE_MISS':
+      return `${round1(value)}% of reads from disk`;
+    case 'REPLICATION_LAG':
+      return d.stopped ? `replication stopped (${String(d.stopped)})` : `${Math.round(value)} s behind`;
+    case 'DB_SIZE_GROWTH': {
+      const days = num(d.daysLeft);
+      return `grew ${round1(value)}% in 24 h${days !== null ? `, full in about ${Math.max(0, Math.round(days))} days` : ''}`;
+    }
+    case 'OPEN_FILES':
+      return `${num(d.open) ?? '?'} of ${num(d.max) ?? '?'} files open (${Math.round(value)}%)`;
+    case 'PG_WRAPAROUND':
+      return `oldest transaction ID at ${round1(value)}% of the limit${d.database ? ` (${String(d.database)})` : ''}`;
+    case 'REDIS_MEMORY':
+      return `${Math.round(value)}% of maxmemory${num(d.evicted) ? `, ${num(d.evicted)} keys evicted` : ''}`;
     case 'ACCESS_CONNECTIONS': {
       const top = Array.isArray(d.accesses) ? (d.accesses[0] as { name?: string; open?: number; max?: number } | undefined) : undefined;
       return top?.name !== undefined ? `"${top.name}" uses ${top.open} of ${top.max} connections (${Math.round(value)}%)` : `${Math.round(value)}%`;

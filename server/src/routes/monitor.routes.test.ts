@@ -63,7 +63,10 @@ describe('/api/monitors', () => {
     const r = await req(owner, 'GET', `/connection/${connectionId}`);
     expect(r.status).toBe(200);
     const data = r.json.data as { heartbeatEnabled: boolean; monitors: { kind: string; warnAt: number; level: string }[] };
-    expect(data.monitors.map((m) => m.kind)).toEqual(['CONNECTIONS', 'LONG_QUERIES', 'LATENCY', 'ACCESS_CONNECTIONS']);
+    expect(data.monitors.map((m) => m.kind)).toEqual([
+      'CONNECTIONS', 'LONG_QUERIES', 'LOCK_WAITS', 'DEADLOCKS', 'SLOW_QUERIES', 'LATENCY', 'CACHE_MISS', 'REPLICATION_LAG',
+      'DB_SIZE_GROWTH', 'OPEN_FILES', 'ACCESS_CONNECTIONS',
+    ]);
     expect(data.monitors[0]).toMatchObject({ warnAt: 80, level: 'UNKNOWN' });
     expect((await req(other, 'GET', `/connection/${connectionId}`)).status).toBe(404);
   });
@@ -80,6 +83,17 @@ describe('/api/monitors', () => {
     const back = await req(owner, 'PUT', `/connection/${connectionId}/CONNECTIONS`, { warnAt: null, critAt: null });
     expect(back.json.data).toMatchObject({ warnAt: 80, critAt: 95, custom: false });
     expect(await prisma.auditLog.count({ where: { userId: owner, action: 'MONITOR_UPDATE' } })).toBe(2);
+  });
+
+  it('takes a disk size for database growth only, and clears it with null', async () => {
+    const set = await req(owner, 'PUT', `/connection/${connectionId}/DB_SIZE_GROWTH`, { options: { diskBytes: 100 * 1024 ** 3 } });
+    expect(set.status).toBe(200);
+    expect(set.json.data).toMatchObject({ options: { diskBytes: 100 * 1024 ** 3 } });
+    expect((await req(owner, 'PUT', `/connection/${connectionId}/CONNECTIONS`, { options: { diskBytes: 5 } })).status).toBe(400);
+    expect((await req(owner, 'PUT', `/connection/${connectionId}/DB_SIZE_GROWTH`, { options: { diskBytes: -5 } })).status).toBe(400);
+    expect((await req(owner, 'PUT', `/connection/${connectionId}/DB_SIZE_GROWTH`, { options: { other: 1 } })).status).toBe(400);
+    const cleared = await req(owner, 'PUT', `/connection/${connectionId}/DB_SIZE_GROWTH`, { options: { diskBytes: null } });
+    expect(cleared.json.data).toMatchObject({ options: {} });
   });
 
   it('Check now reads the monitors, at most once every 30 seconds', async () => {
