@@ -8,7 +8,7 @@ import { toast } from '../../store/toast.store'
 import { cn, formatBytes, getApiErrorMessage } from '../../lib/utils'
 import {
   monitorsApi, formatMonitorValue, LEVEL_STYLE,
-  type MonitorView, type MonitorRange, type MonitorLevel,
+  formatSeconds, type MonitorView, type MonitorRange, type MonitorLevel,
 } from '../../services/monitors.service'
 
 export function LevelDot({ level, className }: { level: MonitorLevel; className?: string }) {
@@ -155,6 +155,35 @@ export function MonitorDetail({ m }: { m: MonitorView }) {
             ))}
           </ul>
         </div>
+      )}
+      {m.kind === 'PG_DEAD_TUPLES' && d.tables !== undefined && (
+        d.tables.length ? (
+          <div>
+            <p className="mb-1 font-medium text-gray-700">Most dead rows</p>
+            <ul className="space-y-0.5">
+              {d.tables.map((t) => (
+                <li key={t.table}>
+                  <span className="font-mono">{t.table}</span>: {t.percent}% ({t.dead.toLocaleString()} dead of {(t.live + t.dead).toLocaleString()})
+                  {' '}· {t.lastVacuum ? `vacuumed ${new Date(t.lastVacuum).toLocaleString()}` : 'never vacuumed'}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : <p>No table with 10,000 rows or more.</p>
+      )}
+      {m.kind === 'MONGO_CACHE' && d.used !== undefined && (
+        <p>
+          {formatBytes(d.used)}{d.max ? ` of ${formatBytes(d.max)}` : ''}
+          {d.dirty !== undefined && <> · {formatBytes(d.dirty)} not yet written ({d.dirtyPercent ?? 0}%)</>}
+        </p>
+      )}
+      {m.kind === 'MONGO_CACHE' && m.level === 'NOT_APPLICABLE' && <p>This server does not use the WiredTiger storage engine.</p>}
+      {m.kind === 'BACKUP_DURATION' && d.seconds !== undefined && (
+        <p>
+          {d.fileName}: took <b>{formatSeconds(d.seconds)}</b>
+          {d.usualSeconds !== undefined && <> · usually {formatSeconds(d.usualSeconds)} (the middle of the last {d.compared})</>}
+          {' '}· checked when each backup completes, so Check now does not change it.
+        </p>
       )}
       {m.kind === 'BACKUP_SIZE_CHANGE' && d.sizeBytes !== undefined && (
         <p>

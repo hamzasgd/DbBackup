@@ -43,6 +43,9 @@ export interface MonitorView {
     statements?: { at: string; access: string; ip: string; sql: string }[]
     calls?: number; failed?: number
     previousBytes?: number; fileName?: string; previousFileName?: string
+    tables?: { table: string; live: number; dead: number; percent: number; lastVacuum: string | null }[]
+    dirty?: number; dirtyPercent?: number
+    seconds?: number; usualSeconds?: number; compared?: number
   } | null
   options?: { diskBytes?: number }
   lastError: string | null
@@ -94,8 +97,18 @@ export function describeMonitor(m: Pick<MonitorView, 'kind' | 'lastValue' | 'las
   if (m.kind === 'MCP_ACTIVITY') return `${m.lastValue} calls / h${d.failed ? ` (${d.failed} failed)` : ''}`
   if (m.kind === 'ACCESS_EXPIRY') return `in ${formatMonitorValue(m.lastValue, 'days')}`
   if (m.kind === 'BACKUP_SIZE_CHANGE') return m.lastValue >= 0 ? `${formatMonitorValue(m.lastValue, '%')} smaller` : `${formatMonitorValue(-m.lastValue, '%')} larger`
+  if (m.kind === 'BACKUP_DURATION') return m.lastValue >= 0 ? `${formatMonitorValue(m.lastValue, '%')} longer` : `${formatMonitorValue(-m.lastValue, '%')} faster`
+  if (m.kind === 'PG_DEAD_TUPLES') return `${formatMonitorValue(m.lastValue, '%')} dead`
+  if (m.kind === 'MONGO_CACHE') return `${formatMonitorValue(m.lastValue, '%')} full`
   if (m.kind === 'OPEN_FILES' && d.open !== undefined && d.max !== undefined) return `${d.open} / ${d.max} (${Math.round(m.lastValue)}%)`
   return formatMonitorValue(m.lastValue, m.unit)
+}
+
+/** "1 h 5 min", "3 min 20 s", "40 s" */
+export function formatSeconds(s: number): string {
+  if (s >= 3600) return `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min`
+  if (s >= 60) return `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`
+  return `${Math.round(s)} s`
 }
 
 export const LEVEL_STYLE: Record<MonitorLevel, { dot: string; text: string; label: string }> = {

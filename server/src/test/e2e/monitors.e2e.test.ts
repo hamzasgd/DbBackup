@@ -5,7 +5,10 @@ import { Redis } from 'ioredis';
 import { collectMySQL } from '../../services/monitors/collectors/mysql';
 import { collectPostgres } from '../../services/monitors/collectors/postgres';
 import { collectRedis } from '../../services/monitors/collectors/redis';
-import { MARIADB, PG, REDIS, engineConfig, myAdmin, pgCreateDb, pgDropDb, uniq } from './helpers';
+import { collectMongo } from '../../services/monitors/collectors/mongo';
+import { errorText } from '../../services/monitors/collectors/types';
+import { MongoClient } from 'mongodb';
+import { MARIADB, MONGO, PG, REDIS, engineConfig, myAdmin, pgCreateDb, pgDropDb, uniq } from './helpers';
 
 /** The monitor collectors against real servers: counts move with real sessions, and slow statements are seen. */
 
@@ -239,6 +242,25 @@ describe.skipIf(!PG)('PostgreSQL health monitors', () => {
     }
   });
 
+  it('rates the share of dead rows of the worst big table', async () => {
+    const c = await open();
+    try {
+      await c.query('CREATE TABLE big (id int PRIMARY KEY) WITH (autovacuum_enabled = false)');
+      await c.query('INSERT INTO big SELECT g FROM generate_series(1, 20000) g');
+      await c.query('DELETE FROM big WHERE id <= 8000');
+    } finally {
+      await c.end();
+    }
+    // The statistics reach pg_stat_user_tables shortly after
+    let r = (await collectPostgres(cfg, ['PG_DEAD_TUPLES'])).get('PG_DEAD_TUPLES')!;
+    for (let i = 0; i < 20 && (r.value ?? 0) < 30; i++) {
+      await sleep(500);
+      r = (await collectPostgres(cfg, ['PG_DEAD_TUPLES'])).get('PG_DEAD_TUPLES')!;
+    }
+    expect(r.value).toBeCloseTo(40, 0);
+    expect((r.detail as { tables: { table: string; dead: number }[] }).tables[0]).toMatchObject({ table: 'public.big', dead: 8000 });
+  });
+
   it('counts a deadlock, and reads transaction ID age, size and replication', async () => {
     const first = await collectPostgres(cfg, ['DEADLOCKS', 'PG_WRAPAROUND', 'DB_SIZE_GROWTH', 'REPLICATION_LAG', 'CACHE_MISS']);
     expect(first.get('PG_WRAPAROUND')!.value).toBeGreaterThanOrEqual(0);
@@ -288,6 +310,63 @@ describe.skipIf(!REDIS)('Redis memory monitor', () => {
     } finally {
       await r.config('SET', 'maxmemory', before);
       r.disconnect();
+    }
+  });
+});
+
+describe.skipIf(!MONGO)('MongoDB monitors', () => {
+  const cfg = engineConfig('MONGODB', MONGO!, 'admin');
+  const url = () => `${MONGO!.toString().replace(/\/$/, '')}/?authSource=admin&directConnection=true`;
+
+  beforeAll(async () => {
+    // Create the user through the localhost exception on a fresh server (as the backup tests do)
+    const bootstrap = new MongoClient(`mongodb://${MONGO!.host}/?directConnection=true`);
+    await bootstrap.connect();
+    try {
+      await bootstrap.db('admin').command({ createUser: decodeURIComponent(MONGO!.username), pwd: decodeURIComponent(MONGO!.password), roles: ['root'] });
+    } catch (err) {
+      if (!/already exists|requires authentication|not authorized/i.test(String(err))) throw err;
+    } finally {
+      await bootstrap.close();
+    }
+  });
+
+  it('counts connections, less its own, and reads the cache', async () => {
+    const first = await collectMongo(cfg, ['CONNECTIONS', 'MONGO_CACHE']);
+    const before = (first.get('CONNECTIONS')!.detail as { connected: number; max: number });
+    expect(before.max).toBeGreaterThan(before.connected);
+    const cache = first.get('MONGO_CACHE')!;
+    expect(cache.value).toBeGreaterThanOrEqual(0); // an empty server: a sliver of a cache of gigabytes
+    expect(cache.value).toBeLessThan(100);
+    const bytes = cache.detail as { used: number; max: number };
+    expect(bytes.used).toBeGreaterThan(0);
+    expect(bytes.max).toBeGreaterThan(bytes.used);
+
+    const clients = await Promise.all(Array.from({ length: 5 }, async () => {
+      const c = new MongoClient(url(), { maxPoolSize: 1 });
+      await c.connect();
+      await c.db('admin').command({ ping: 1 });
+      return c;
+    }));
+    try {
+      const after = ((await collectMongo(cfg, ['CONNECTIONS'])).get('CONNECTIONS')!.detail as { connected: number });
+      expect(after.connected).toBeGreaterThanOrEqual(before.connected + 5);
+    } finally {
+      await Promise.all(clients.map((c) => c.close()));
+    }
+  });
+
+  it('says a role is missing when the user may not read the server status', async () => {
+    const admin = new MongoClient(url());
+    await admin.connect();
+    const user = uniq('mon_ro');
+    try {
+      await admin.db('admin').command({ createUser: user, pwd: 'pw-ro-123', roles: [{ role: 'read', db: 'test' }] });
+      const e = await collectMongo({ ...cfg, username: user, password: 'pw-ro-123' }, ['CONNECTIONS']).catch((x: unknown) => x);
+      expect(errorText(e)).toMatch(/^Permission denied: .*not authorized/i);
+    } finally {
+      await admin.db('admin').command({ dropUser: user }).catch(() => undefined);
+      await admin.close();
     }
   });
 });

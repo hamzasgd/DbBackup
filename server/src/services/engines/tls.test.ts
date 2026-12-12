@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import fs from 'fs';
-import { TlsFiles, pgCliTls } from './tls';
+import { TlsFiles, mongoDriverTlsOptions, pgCliTls } from './tls';
 import type { ConnectionConfig } from './base.engine';
 
 const cfg = (sslCa: string): ConnectionConfig =>
@@ -33,5 +33,24 @@ describe('TlsFiles', () => {
     } finally {
       files.cleanup();
     }
+  });
+});
+
+describe('mongoDriverTlsOptions', () => {
+  const cfg = (extra: Partial<ConnectionConfig>): ConnectionConfig =>
+    ({ type: 'MONGODB', host: '10.0.0.5', port: 27017, username: 'u', database: 'admin', ...extra } as ConnectionConfig);
+  it('is nothing without SSL', () => {
+    expect(mongoDriverTlsOptions(cfg({}))).toBeUndefined();
+  });
+  it('verifies against the given CA, or the system ones, and checks the real host name', () => {
+    const withCa = mongoDriverTlsOptions(cfg({ sslEnabled: true, sslCa: 'CA', tlsHost: 'db.example.com' }))!;
+    expect(withCa).toMatchObject({ tls: true, ca: 'CA', servername: 'db.example.com' });
+    expect(withCa).not.toHaveProperty('rejectUnauthorized');
+    const check = withCa.checkServerIdentity as (h: string, c: object) => Error | undefined;
+    expect(check('127.0.0.1', { subject: { CN: 'other.example.com' }, subjectaltname: 'DNS:other.example.com' })).toBeInstanceOf(Error);
+    expect(check('127.0.0.1', { subject: { CN: 'db.example.com' }, subjectaltname: 'DNS:db.example.com' })).toBeUndefined();
+    const system = mongoDriverTlsOptions(cfg({ sslEnabled: true }))!;
+    expect(system).not.toHaveProperty('ca');
+    expect(system).not.toHaveProperty('servername'); // an address: no name to send
   });
 });

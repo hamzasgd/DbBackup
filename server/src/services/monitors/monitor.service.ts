@@ -5,11 +5,12 @@ import { notify, type NotificationEventType } from '../notification.service';
 import { logAudit } from '../audit.service';
 import { toEngineConfig } from '../engines/connection-config';
 import { MONITORS, describeValue, isMonitorKind, kindsFor, type Level, type MonitorKind, type Unit } from './registry';
-import { alertFor, levelFor, nextState, type Alert } from './evaluate';
+import { alertFor, levelFor, nextState, type Alert, type Rated } from './evaluate';
 import { errorText, pct, type PrevDetails, type Reading, type Readings } from './collectors/types';
 import { collectMySQL } from './collectors/mysql';
 import { collectPostgres } from './collectors/postgres';
 import { collectRedis } from './collectors/redis';
+import { collectMongo } from './collectors/mongo';
 
 /**
  * Runs the monitors (registry.ts) on the heartbeat tick: reads each connection, rates the readings, keeps a history,
@@ -141,6 +142,7 @@ async function collect(conn: Conn, monitors: Monitor[], beats: { status: string;
         case 'MARIADB': read = await collectMySQL(config, dbKinds, prev); break;
         case 'POSTGRESQL': read = await collectPostgres(config, dbKinds, prev); break;
         case 'REDIS': read = await collectRedis(config, dbKinds, prev); break;
+        case 'MONGODB': read = await collectMongo(config, dbKinds); break;
         default: read = new Map();
       }
       for (const [k, r] of read) out.set(k, r);
@@ -266,27 +268,77 @@ export async function securityReadings(
  * After a backup completes: its size against the connection's last completed backup in the same format. Rated and
  * told like the other monitors; never fails the backup.
  */
-export async function checkBackupSize(backupId: string): Promise<void> {
+const RATED_ORDER: Record<Rated, number> = { OK: 0, WARNING: 1, CRITICAL: 2 };
+const capLevel = (level: Rated, ceiling?: Rated): Rated => (ceiling && RATED_ORDER[level] > RATED_ORDER[ceiling] ? ceiling : level);
+
+/** The earlier backups a duration is compared with (their middle one), and how many it takes to start */
+const DURATION_BASELINE = 5;
+const DURATION_MIN_BASELINE = 3;
+
+/**
+ * Rate a backup that just completed: its size and how long it took, against the connection's earlier backups in
+ * the same format. Called by the backup worker; never throws (a monitor must not fail a backup).
+ */
+export async function checkCompletedBackup(backupId: string): Promise<void> {
   try {
     const b = await prisma.backup.findUnique({
       where: { id: backupId },
-      select: { id: true, connectionId: true, format: true, fileSize: true, fileName: true, createdAt: true, status: true },
+      select: { id: true, connectionId: true, format: true, fileSize: true, fileName: true, createdAt: true, status: true, startedAt: true, completedAt: true },
     });
     if (!b?.connectionId || b.status !== 'COMPLETED') return;
     const conn = await prisma.connection.findUnique({ where: { id: b.connectionId } });
     if (!conn) return;
     await ensureMonitors(conn);
-    const m = await prisma.monitor.findUnique({ where: { connectionId_kind: { connectionId: conn.id, kind: 'BACKUP_SIZE_CHANGE' } } });
-    if (!m?.enabled) return;
-    const prev = await prisma.backup.findFirst({
-      where: { connectionId: conn.id, status: 'COMPLETED', format: b.format, fileSize: { gt: 0 }, id: { not: b.id }, createdAt: { lt: b.createdAt } },
-      orderBy: { createdAt: 'desc' },
-      select: { id: true, fileSize: true, fileName: true },
+    const monitors = await prisma.monitor.findMany({
+      where: { connectionId: conn.id, kind: { in: ['BACKUP_SIZE_CHANGE', 'BACKUP_DURATION'] }, enabled: true },
     });
-    await applyReading(conn, m, backupSizeReading(Number(b.fileSize), prev ? Number(prev.fileSize) : null, b, prev), new Date());
+    const earlier = { connectionId: conn.id, status: 'COMPLETED' as const, format: b.format, id: { not: b.id }, createdAt: { lt: b.createdAt } };
+    const now = new Date();
+    for (const m of monitors) {
+      if (m.kind === 'BACKUP_SIZE_CHANGE') {
+        const prev = await prisma.backup.findFirst({
+          where: { ...earlier, fileSize: { gt: 0 } },
+          orderBy: { createdAt: 'desc' },
+          select: { id: true, fileSize: true, fileName: true },
+        });
+        await applyReading(conn, m, backupSizeReading(Number(b.fileSize), prev ? Number(prev.fileSize) : null, b, prev), now);
+      } else if (b.startedAt && b.completedAt) {
+        const prev = await prisma.backup.findMany({
+          where: { ...earlier, startedAt: { not: null }, completedAt: { not: null } },
+          orderBy: { createdAt: 'desc' },
+          take: DURATION_BASELINE,
+          select: { startedAt: true, completedAt: true },
+        });
+        const seconds = (t: { startedAt: Date | null; completedAt: Date | null }) => (t.completedAt!.getTime() - t.startedAt!.getTime()) / 1000;
+        await applyReading(conn, m, backupDurationReading(seconds(b), prev.map(seconds), b), now);
+      }
+    }
   } catch (e) {
-    logger.warn(`Backup size check failed for backup ${backupId}: ${errorText(e)}`);
+    logger.warn(`Backup checks failed for backup ${backupId}: ${errorText(e)}`);
   }
+}
+
+/** A backup that took less than this much longer than usual is OK, whatever the %: seconds on a small database are noise */
+export const BACKUP_DURATION_MIN_EXTRA_S = 120;
+
+/** How much longer a backup took than the middle of the earlier ones (seconds each, newest first) */
+export function backupDurationReading(seconds: number, earlier: number[], b: { id: string; fileName: string }): Reading {
+  const took = Math.max(0, Math.round(seconds));
+  if (earlier.length < DURATION_MIN_BASELINE) {
+    return {
+      value: null,
+      error: `Measuring: compared once there are ${DURATION_MIN_BASELINE} earlier backups in this format (${earlier.length} so far)`,
+      detail: { seconds: took, backupId: b.id, fileName: b.fileName },
+    };
+  }
+  const sorted = [...earlier].sort((x, y) => x - y);
+  const mid = sorted.length >> 1;
+  const usual = Math.max(1, Math.round(sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2));
+  return {
+    value: Math.round(((took - usual) / usual) * 1000) / 10,
+    ceiling: took - usual < BACKUP_DURATION_MIN_EXTRA_S ? 'OK' : undefined,
+    detail: { seconds: took, usualSeconds: usual, compared: earlier.length, backupId: b.id, fileName: b.fileName },
+  };
 }
 
 /** Twice the size or more: a warning, whatever the thresholds (which are for shrinking) */
@@ -353,7 +405,7 @@ async function applyReading(conn: Conn, m: Monitor, raw: Reading, now: Date): Pr
     ? 'NOT_APPLICABLE'
     : reading.error || reading.value === null
       ? 'UNKNOWN'
-      : levelFor(reading.value, warnAt, critAt, reading.floor, MONITORS[kind].direction);
+      : capLevel(levelFor(reading.value, warnAt, critAt, reading.floor, MONITORS[kind].direction), reading.ceiling);
   const state = MONITORS[kind].immediate
     ? { level: measured, calmChecks: 0 }
     : nextState({ level: m.level as Level, calmChecks: m.calmChecks }, measured);
@@ -411,7 +463,7 @@ export function alertPayload(
   const said = describeValue(kind, reading.value, reading.detail);
   const event: NotificationEventType = alert === 'RECOVERED' ? 'MONITOR_RECOVERED' : alert === 'WARNING' ? 'MONITOR_WARNING' : 'MONITOR_CRITICAL';
   // Counts, days and backup sizes read better said in words than as "<label> at <value>"
-  const inWords = ['GATEWAY_FAILED_LOGINS', 'GATEWAY_BLOCKED', 'MCP_ACTIVITY', 'ACCESS_EXPIRY', 'BACKUP_SIZE_CHANGE'].includes(kind);
+  const inWords = ['GATEWAY_FAILED_LOGINS', 'GATEWAY_BLOCKED', 'MCP_ACTIVITY', 'ACCESS_EXPIRY', 'BACKUP_SIZE_CHANGE', 'BACKUP_DURATION', 'PG_DEAD_TUPLES', 'MONGO_CACHE'].includes(kind);
   const what = inWords ? said.charAt(0).toUpperCase() + said.slice(1) : `${def.label} at ${formatValue(reading.value, def.unit)}`;
   const title = alert === 'RECOVERED'
     ? `✅ ${def.label} back to normal on ${connName}`
@@ -460,5 +512,8 @@ export function alertPayload(
   }
   if (typeof d.fileName === 'string') details.Backup = d.fileName;
   if (typeof d.previousFileName === 'string') details['Compared with'] = d.previousFileName;
+  if (Array.isArray(d.tables) && d.tables.length) {
+    details.Tables = (d.tables as { table: string; percent: number; dead: number }[]).map((t) => `${t.table} ${t.percent}% (${t.dead} dead)`).join(', ');
+  }
   return { event, title, message, details };
 }

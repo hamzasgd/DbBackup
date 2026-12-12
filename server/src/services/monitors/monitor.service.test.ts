@@ -7,7 +7,7 @@ vi.mock('./collectors/mysql', () => ({ collectMySQL: vi.fn() }));
 
 import { notify } from '../notification.service';
 import { collectMySQL } from './collectors/mysql';
-import { runMonitorChecks, checkConnectionNow, checkBackupSize, ensureMonitors } from './monitor.service';
+import { runMonitorChecks, checkConnectionNow, checkCompletedBackup, ensureMonitors } from './monitor.service';
 import type { Readings } from './collectors/types';
 
 /** Integration (Postgres): monitors read, rated, stored and told of on the heartbeat tick. The database read is mocked. */
@@ -46,7 +46,7 @@ describe('runMonitorChecks', () => {
       ['LONG_QUERIES', 'OK'],
       ['OPEN_FILES', 'UNKNOWN'], // the mocked read did not return it
     ]);
-    expect(await prisma.monitor.count({ where: { connectionId } })).toBe(16);
+    expect(await prisma.monitor.count({ where: { connectionId } })).toBe(17);
     expect((await monitor('BACKUP_SIZE_CHANGE')).lastCheckedAt).toBeNull(); // read when a backup completes, not on the tick
     expect((await monitor('GATEWAY_FAILED_LOGINS')).level).toBe('NOT_APPLICABLE'); // no database access yet
     expect((await monitor('LATENCY')).lastValue).toBe(30);
@@ -180,7 +180,7 @@ describe('runMonitorChecks', () => {
 
     const other = (await prisma.user.create({ data: { email: `o-${Date.now()}@example.com`, name: 'O', passwordHash: 'h' } })).id;
     expect(await checkConnectionNow(other, connectionId)).toBeNull();
-    expect(await checkConnectionNow(userId, connectionId)).toHaveLength(16);
+    expect(await checkConnectionNow(userId, connectionId)).toHaveLength(17);
   });
 
   it('database growth with a disk size set: days left, and a warning under 30 of them', async () => {
@@ -276,21 +276,21 @@ describe('runMonitorChecks', () => {
     });
 
     it('compares each completed backup with the one before in the same format, and is rated at once', async () => {
-      await checkBackupSize((await backup(100, 300)).id);
+      await checkCompletedBackup((await backup(100, 300)).id);
       expect(await monitor('BACKUP_SIZE_CHANGE')).toMatchObject({ level: 'UNKNOWN', lastError: expect.stringMatching(/First backup/) });
 
       await backup(5, 250, 'PLAIN_SQL'); // another format: not compared
-      await checkBackupSize((await backup(30, 200)).id);
+      await checkCompletedBackup((await backup(30, 200)).id);
       const shrunk = await monitor('BACKUP_SIZE_CHANGE');
       expect(shrunk).toMatchObject({ level: 'CRITICAL', lastValue: 70 });
       expect(vi.mocked(notify).mock.calls.at(-1)![1]).toMatchObject({ event: 'MONITOR_CRITICAL', title: '🔴 Backup 70% smaller than the last one (100 MB → 30 MB) on Shop DB' });
 
       // A normal one: back to OK at once, without waiting for calm checks
-      await checkBackupSize((await backup(31, 100)).id);
+      await checkCompletedBackup((await backup(31, 100)).id);
       expect((await monitor('BACKUP_SIZE_CHANGE')).level).toBe('OK');
       expect(sent().at(-1)).toBe('MONITOR_RECOVERED');
 
-      await checkBackupSize((await backup(80, 50)).id);
+      await checkCompletedBackup((await backup(80, 50)).id);
       expect(await monitor('BACKUP_SIZE_CHANGE')).toMatchObject({ level: 'WARNING' }); // more than twice the size
 
       // The tick leaves it alone
@@ -299,14 +299,39 @@ describe('runMonitorChecks', () => {
       expect((await monitor('BACKUP_SIZE_CHANGE')).level).toBe('WARNING');
     });
 
+    it('rates how long a backup took against the middle of the earlier ones, once there are three', async () => {
+      const timed = (minutes: number, ageMin: number) => prisma.backup.create({
+        data: {
+          userId, connectionId, fileName: `shop_t${ageMin}.sql.gz`, filePath: '/x', dbType: 'MYSQL', dbName: 'shop', status: 'COMPLETED',
+          format: 'COMPRESSED_SQL', fileSize: BigInt(1024 * 1024), createdAt: new Date(Date.now() - ageMin * 60_000),
+          startedAt: new Date(Date.now() - ageMin * 60_000), completedAt: new Date(Date.now() - ageMin * 60_000 + minutes * 60_000),
+        },
+      });
+      await timed(10, 900);
+      await timed(12, 800);
+      await checkCompletedBackup((await timed(11, 700)).id);
+      expect(await monitor('BACKUP_DURATION')).toMatchObject({ level: 'UNKNOWN', lastError: expect.stringMatching(/\(2 so far\)/) });
+
+      await checkCompletedBackup((await timed(45, 600)).id); // the middle of 10, 12 and 11 is 11 minutes
+      const slow = await monitor('BACKUP_DURATION');
+      expect(slow).toMatchObject({ level: 'CRITICAL', lastValue: 309.1 });
+      expect(vi.mocked(notify).mock.calls.at(-1)![1]).toMatchObject({
+        event: 'MONITOR_CRITICAL', title: '🔴 Backup took 309% longer than usual (45 min 0 s, usually 11 min 0 s) on Shop DB',
+      });
+
+      await checkCompletedBackup((await timed(12, 500)).id);
+      expect((await monitor('BACKUP_DURATION')).level).toBe('OK');
+      expect(sent().at(-1)).toBe('MONITOR_RECOVERED');
+    });
+
     it('does nothing when turned off, or for a backup that did not complete', async () => {
       await backup(100, 300);
       const b = await backup(10, 200);
       await ensureMonitors({ id: connectionId, userId, type: 'MYSQL' });
       await prisma.monitor.updateMany({ where: { connectionId, kind: 'BACKUP_SIZE_CHANGE' }, data: { enabled: false } });
-      await checkBackupSize(b.id);
+      await checkCompletedBackup(b.id);
       expect((await monitor('BACKUP_SIZE_CHANGE')).lastCheckedAt).toBeNull();
-      await checkBackupSize('no-such-backup');
+      await checkCompletedBackup('no-such-backup');
     });
   });
 });

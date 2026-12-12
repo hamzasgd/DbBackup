@@ -11,6 +11,11 @@ import {
 export interface PgSessionRow { usename: string | null; state: string | null; count: number | string }
 export interface PgActiveRow { pid: number; usename: string | null; datname: string | null; seconds: number | string; query: string | null; wait: string | null; blockedBy?: number[] | null }
 
+export interface PgDeadRow { schema: string; table: string; live: string | number; dead: string | number; lastVacuum: Date | string | null }
+
+/** Tables with fewer rows (live and dead) are left out of dead rows: a few dead in a small table mean nothing */
+export const DEAD_TUPLES_MIN_ROWS = 10_000;
+
 /** XIDs PostgreSQL can hand out before it must stop writes */
 export const XID_LIMIT = 2 ** 31;
 
@@ -24,6 +29,8 @@ export interface PgSnapshot {
   dbStats?: { blks_hit: string | number; blks_read: string | number; deadlocks: string | number } | null;
   sizeBytes?: number | null;
   wraparound?: { age: string | number; datname: string } | null;
+  /** The tables with the most dead rows for their size, worst first */
+  deadTuples?: PgDeadRow[] | null;
   /** Standby: seconds behind (null when caught up); primary: its replicas; neither: not replicating */
   replication?: { role: 'standby'; lag: number | null; receiving: boolean } | { role: 'primary'; replicas: { name: string | null; addr: string | null; state: string | null; lag: number | null }[] } | null;
   errors?: Partial<Record<MonitorKind, string>>;
@@ -115,6 +122,14 @@ export function postgresReadings(snap: PgSnapshot, kinds: MonitorKind[], prev: P
       });
     }
   }
+  if (kinds.includes('PG_DEAD_TUPLES') && !failed('PG_DEAD_TUPLES') && snap.deadTuples) {
+    const tables = snap.deadTuples.map((r) => {
+      const live = toNum(r.live) ?? 0;
+      const dead = toNum(r.dead) ?? 0;
+      return { table: `${r.schema}.${r.table}`, live, dead, percent: pct(dead, live + dead), lastVacuum: r.lastVacuum };
+    }).sort((a, b) => b.percent - a.percent);
+    out.set('PG_DEAD_TUPLES', { value: tables[0]?.percent ?? 0, detail: { tables: tables.slice(0, 5) } });
+  }
   return out;
 }
 
@@ -185,9 +200,17 @@ export async function collectPostgres(config: ConnectionConfig, kinds: MonitorKi
       return { role: 'primary', replicas: reps.map((x) => ({ name: x.name, addr: x.addr, state: x.state, lag: toNum(x.lag) })) };
     }) : null;
 
+    // Per table: when it was last vacuumed, by hand or by autovacuum
+    const deadTuples = want('PG_DEAD_TUPLES') ? await tryRead(errors, 'PG_DEAD_TUPLES', async () => (await client.query(
+      `SELECT schemaname AS schema, relname AS "table", n_live_tup AS live, n_dead_tup AS dead,
+              GREATEST(last_vacuum, last_autovacuum) AS "lastVacuum"
+         FROM pg_stat_user_tables WHERE n_live_tup + n_dead_tup >= $1
+        ORDER BY n_dead_tup::float / (n_live_tup + n_dead_tup) DESC LIMIT 5`, [DEAD_TUPLES_MIN_ROWS],
+    )).rows as PgDeadRow[]) : null;
+
     return postgresReadings({
       maxConnections: settings.rows[0].max, reserved: settings.rows[0].reserved, sessions: sessions.rows, active,
-      lockWaits: lockWaits ?? [], idleInTx: idleInTx ?? [], dbStats, sizeBytes, wraparound, replication, errors, now: Date.now(),
+      lockWaits: lockWaits ?? [], idleInTx: idleInTx ?? [], dbStats, sizeBytes, wraparound, replication, deadTuples, errors, now: Date.now(),
     }, kinds, prev);
   } finally {
     await ConnectionFactory.closePostgreSQLPool(conn).catch(() => undefined);
