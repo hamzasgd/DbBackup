@@ -24,7 +24,7 @@ const THRESHOLD = Math.min(100, Math.max(1, parseInt(process.env.STORAGE_ALERT_T
 const RE_ALERT_MS = 24 * 60 * 60 * 1000;
 const CHECK_THROTTLE_MS = 60 * 60 * 1000;
 
-let lastCheckAt = 0;
+const lastCheckAt = new Map<string, number>(); // userId → ts (the heartbeat worker calls once per user)
 const lastAlertAt = new Map<string, number>(); // provider key → timestamp
 
 function gb(bytes: number): string {
@@ -154,8 +154,8 @@ async function alertIfOver(
 /** Periodic check — called from the heartbeat worker, throttled to hourly. */
 export async function runStorageChecks(userId: string): Promise<void> {
   const now = Date.now();
-  if (now - lastCheckAt < CHECK_THROTTLE_MS) return;
-  lastCheckAt = now;
+  if (now - (lastCheckAt.get(userId) ?? 0) < CHECK_THROTTLE_MS) return;
+  lastCheckAt.set(userId, now);
 
   const [local, gdrive, s3, quotaUsage] = await Promise.all([
     measureLocalUsage(),
