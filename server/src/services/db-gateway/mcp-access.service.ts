@@ -172,6 +172,9 @@ function runQuery(conn: mysql.Connection, sql: string, rowLimit: number, timeout
       onTimeout();
       reject(new McpToolError(`The query took longer than ${Math.round(timeoutMs / 1000)} seconds and was stopped`));
     }, timeoutMs);
+    // Running the caller's SQL as given is what run_query is for (CodeQL js/sql-injection, dismissed as intended).
+    // It is not trusted: it runs over the gateway as the access, so the access's database user and its GRANTs, the
+    // gateway's refused commands and the query log all apply, and multipleStatements is off.
     const q = conn.query({ sql, rowsAsArray: true });
     q.on('fields', (fields: { name: string }[] | undefined) => {
       // A statement with several result sets (CALL): the first one is returned. An OK answer has no fields
