@@ -4,7 +4,7 @@ import type { ConnectionConfig } from '../../engines/base.engine';
 import { mongoDriverTlsOptions } from '../../engines/tls';
 import { SSHTunnel } from '../../ssh.service';
 import type { MonitorKind } from '../registry';
-import { CONNECT_TIMEOUT_MS, STATEMENT_TIMEOUT_MS, pct, toNum, type Readings } from './types';
+import { CONNECT_TIMEOUT_MS, STATEMENT_TIMEOUT_MS, pct, roundTrip, toNum, type Readings } from './types';
 
 /** Changed data not yet written above this share of the cache: MongoDB makes queries help write it out */
 export const MONGO_DIRTY_WARN_PCT = 20;
@@ -73,8 +73,12 @@ export async function collectMongo(config: ConnectionConfig, kinds: MonitorKind[
     };
     client = new MongoClient(`mongodb://${net.isIPv6(host) ? `[${host}]` : host}:${port}/`, options);
     await client.connect();
-    const status = await client.db('admin').command({ serverStatus: 1, locks: 0, metrics: 0, repl: 0 }, { timeoutMS: STATEMENT_TIMEOUT_MS });
-    return mongoReadings(status as MongoStatus, kinds);
+    const admin = client.db('admin');
+    const latency = kinds.includes('LATENCY') ? await roundTrip(() => admin.command({ ping: 1 }, { timeoutMS: STATEMENT_TIMEOUT_MS })) : null;
+    const status = await admin.command({ serverStatus: 1, locks: 0, metrics: 0, repl: 0 }, { timeoutMS: STATEMENT_TIMEOUT_MS });
+    const out = mongoReadings(status as MongoStatus, kinds);
+    if (latency) out.set('LATENCY', latency);
+    return out;
   } finally {
     await client?.close().catch(() => undefined);
     tunnel?.close();

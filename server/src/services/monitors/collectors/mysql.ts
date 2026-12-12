@@ -3,7 +3,7 @@ import type { ConnectionConfig } from '../../engines/base.engine';
 import type { MonitorKind } from '../registry';
 import { counterDelta } from '../evaluate';
 import {
-  CONNECT_TIMEOUT_MS, STATEMENT_TIMEOUT_MS, errorText, missRate, pct, sizeGrowth, toNum,
+  CONNECT_TIMEOUT_MS, STATEMENT_TIMEOUT_MS, errorText, missRate, pct, roundTrip, sizeGrowth, toNum,
   type PrevDetails, type Reading, type Readings,
 } from './types';
 
@@ -246,11 +246,15 @@ export async function collectMySQL(config: ConnectionConfig, kinds: MonitorKind[
       }
     }
 
-    return mysqlReadings({
+    const latency = want('LATENCY') ? await roundTrip(() => c.query('SELECT 1')) : null;
+
+    const out = mysqlReadings({
       status, maxConnections: Number(v.maxConnections), ownId: Number(v.ownId), processes,
       openFilesLimit: Number(v.openFilesLimit), longQueryTime: Number(v.longQueryTime),
       deadlocksTotal, sizeBytes, replica, errors, now: Date.now(),
     }, kinds, prev);
+    if (latency) out.set('LATENCY', latency);
+    return out;
   } finally {
     await ConnectionFactory.closeMySQLConnection(conn).catch(() => undefined);
   }

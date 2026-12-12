@@ -21,7 +21,10 @@ describe.skipIf(!MARIADB)('MySQL/MariaDB monitors', () => {
   });
 
   it('counts the open connections, less its own, against max_connections', async () => {
-    const before = (await collectMySQL(cfg, ['CONNECTIONS'], {})).get('CONNECTIONS')!;
+    const first = await collectMySQL(cfg, ['CONNECTIONS', 'LATENCY'], {});
+    expect((first.get('LATENCY')!.detail as { checks: number[] }).checks).toHaveLength(3);
+    expect(first.get('LATENCY')!.value).toBeLessThan(500);
+    const before = first.get('CONNECTIONS')!;
     const extra = await Promise.all(Array.from({ length: 10 }, open));
     try {
       const after = (await collectMySQL(cfg, ['CONNECTIONS'], {})).get('CONNECTIONS')!;
@@ -262,7 +265,9 @@ describe.skipIf(!PG)('PostgreSQL health monitors', () => {
   });
 
   it('counts a deadlock, and reads transaction ID age, size and replication', async () => {
-    const first = await collectPostgres(cfg, ['DEADLOCKS', 'PG_WRAPAROUND', 'DB_SIZE_GROWTH', 'REPLICATION_LAG', 'CACHE_MISS']);
+    const first = await collectPostgres(cfg, ['DEADLOCKS', 'PG_WRAPAROUND', 'DB_SIZE_GROWTH', 'REPLICATION_LAG', 'CACHE_MISS', 'LATENCY']);
+    expect((first.get('LATENCY')!.detail as { checks: number[] }).checks).toHaveLength(3);
+    expect(first.get('LATENCY')!.value).toBeLessThan(500);
     expect(first.get('PG_WRAPAROUND')!.value).toBeGreaterThanOrEqual(0);
     expect(first.get('PG_WRAPAROUND')!.value).toBeLessThan(5);
     expect((first.get('DB_SIZE_GROWTH')!.detail as { sizeBytes: number }).sizeBytes).toBeGreaterThan(0);
@@ -302,7 +307,9 @@ describe.skipIf(!REDIS)('Redis memory monitor', () => {
     const before = String((await r.config('GET', 'maxmemory'))[1]);
     try {
       await r.config('SET', 'maxmemory', '100mb');
-      const on = (await collectRedis(cfg, ['REDIS_MEMORY'])).get('REDIS_MEMORY')!;
+      const read = await collectRedis(cfg, ['REDIS_MEMORY', 'LATENCY']);
+      expect((read.get('LATENCY')!.detail as { checks: number[] }).checks).toHaveLength(3);
+      const on = read.get('REDIS_MEMORY')!;
       expect(on.value).toBeGreaterThan(0);
       expect((on.detail as { max: number }).max).toBe(100 * 1024 * 1024);
       await r.config('SET', 'maxmemory', '0');
@@ -332,7 +339,9 @@ describe.skipIf(!MONGO)('MongoDB monitors', () => {
   });
 
   it('counts connections, less its own, and reads the cache', async () => {
-    const first = await collectMongo(cfg, ['CONNECTIONS', 'MONGO_CACHE']);
+    const first = await collectMongo(cfg, ['CONNECTIONS', 'MONGO_CACHE', 'LATENCY']);
+    expect(first.get('LATENCY')!.value).toBeGreaterThanOrEqual(0);
+    expect(first.get('LATENCY')!.value).toBeLessThan(500);
     const before = (first.get('CONNECTIONS')!.detail as { connected: number; max: number });
     expect(before.max).toBeGreaterThan(before.connected);
     const cache = first.get('MONGO_CACHE')!;

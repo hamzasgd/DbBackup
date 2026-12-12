@@ -41,6 +41,8 @@ export function redisReadings(info: Record<string, string>, kinds: MonitorKind[]
 export async function collectRedis(config: ConnectionConfig, kinds: MonitorKind[], prev: PrevDetails = {}): Promise<Readings> {
   // maxclients is in INFO clients on Redis 7+; older servers only answer CONFIG GET
   const sections = ['clients', 'stats', ...(kinds.includes('REDIS_MEMORY') ? ['memory'] : [])];
-  const info = await new RedisEngine(config).info(sections, ['maxclients'], STATEMENT_TIMEOUT_MS);
-  return redisReadings(info, kinds, prev);
+  const { info, pings } = await new RedisEngine(config).stats(sections, ['maxclients'], kinds.includes('LATENCY') ? 3 : 0, STATEMENT_TIMEOUT_MS);
+  const out = redisReadings(info, kinds, prev);
+  if (pings.length) out.set('LATENCY', { value: [...pings].sort((a, b) => a - b)[pings.length >> 1], detail: { checks: pings } });
+  return out;
 }

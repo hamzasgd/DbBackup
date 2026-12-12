@@ -3,7 +3,7 @@ import { mysqlReadings, replicaStatus, type MySQLSnapshot, type ProcessRow } fro
 import { postgresReadings } from './postgres';
 import { mongoReadings } from './mongo';
 import { redisReadings } from './redis';
-import { errorText } from './types';
+import { errorText, roundTrip } from './types';
 import { parseRedisInfo } from '../../engines/nosql.engine';
 
 const proc = (id: number, user: string, command: string, time = 0, info: string | null = null): ProcessRow =>
@@ -322,5 +322,20 @@ describe('postgresReadings (dead rows)', () => {
   it('is 0 without a table big enough, and keeps an error to itself', () => {
     expect(postgresReadings({ ...base, deadTuples: [] }, ['PG_DEAD_TUPLES']).get('PG_DEAD_TUPLES')).toEqual({ value: 0, detail: { tables: [] } });
     expect(postgresReadings({ ...base, deadTuples: null, errors: { PG_DEAD_TUPLES: 'boom' } }, ['PG_DEAD_TUPLES']).get('PG_DEAD_TUPLES')!.error).toBe('boom');
+  });
+});
+
+describe('roundTrip', () => {
+  it('is the middle of three timings, in ms', async () => {
+    const waits = [30, 5, 15];
+    const r = await roundTrip(() => new Promise((ok) => setTimeout(ok, waits.shift())));
+    const checks = (r.detail as { checks: number[] }).checks;
+    expect(checks).toHaveLength(3);
+    expect(r.value).toBe([...checks].sort((a, b) => a - b)[1]);
+    expect(r.value).toBeGreaterThanOrEqual(13);
+    expect(r.value).toBeLessThan(30);
+  });
+  it('is the error when the query fails', async () => {
+    expect(await roundTrip(async () => { throw new Error('gone away'); })).toEqual({ value: null, error: 'gone away' });
   });
 });

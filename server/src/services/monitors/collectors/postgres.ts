@@ -4,7 +4,7 @@ import type { ConnectionConfig } from '../../engines/base.engine';
 import type { MonitorKind } from '../registry';
 import { counterDelta } from '../evaluate';
 import {
-  CONNECT_TIMEOUT_MS, STATEMENT_TIMEOUT_MS, errorText, missRate, pct, sizeGrowth, toNum,
+  CONNECT_TIMEOUT_MS, STATEMENT_TIMEOUT_MS, errorText, missRate, pct, roundTrip, sizeGrowth, toNum,
   type PrevDetails, type Readings,
 } from './types';
 
@@ -208,10 +208,14 @@ export async function collectPostgres(config: ConnectionConfig, kinds: MonitorKi
         ORDER BY n_dead_tup::float / (n_live_tup + n_dead_tup) DESC LIMIT 5`, [DEAD_TUPLES_MIN_ROWS],
     )).rows as PgDeadRow[]) : null;
 
-    return postgresReadings({
+    const latency = want('LATENCY') ? await roundTrip(() => client.query('SELECT 1')) : null;
+
+    const out = postgresReadings({
       maxConnections: settings.rows[0].max, reserved: settings.rows[0].reserved, sessions: sessions.rows, active,
       lockWaits: lockWaits ?? [], idleInTx: idleInTx ?? [], dbStats, sizeBytes, wraparound, replication, deadTuples, errors, now: Date.now(),
     }, kinds, prev);
+    if (latency) out.set('LATENCY', latency);
+    return out;
   } finally {
     await ConnectionFactory.closePostgreSQLPool(conn).catch(() => undefined);
   }

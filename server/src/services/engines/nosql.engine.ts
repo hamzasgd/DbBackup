@@ -237,7 +237,22 @@ export class RedisEngine extends CliEngine {
    * `config` names are read with CONFIG GET as well; a server that refuses CONFIG (managed Redis) leaves them out
    */
   async info(sections: string[], config: string[] = [], timeoutMs = 5000): Promise<Record<string, string>> {
+    return (await this.stats(sections, config, 0, timeoutMs)).info;
+  }
+
+  /**
+   * INFO and CONFIG GET as info() does, and `pings` PINGs timed in ms, over one tunnel / TLS relay. Each command is
+   * its own redis-cli run, so a timing includes starting redis-cli and connecting (but not the SSH tunnel).
+   */
+  async stats(sections: string[], config: string[], pings: number, timeoutMs = 5000): Promise<{ info: Record<string, string>; pings: number[] }> {
     return this.withServer(async (cli) => {
+      const times: number[] = [];
+      for (let i = 0; i < pings; i++) {
+        const started = performance.now();
+        const { stdout } = await cli(['PING'], timeoutMs);
+        if (!/PONG/.test(stdout)) throw new Error(stdout.trim().slice(0, 200) || 'Redis did not answer PING');
+        times.push(Math.round((performance.now() - started) * 10) / 10);
+      }
       const out: Record<string, string> = {};
       for (const section of sections) {
         const { stdout } = await cli(['INFO', section], timeoutMs);
@@ -250,7 +265,7 @@ export class RedisEngine extends CliEngine {
           if (lines.length >= 2 && lines[0] === name && !(name in out)) out[name] = lines[1];
         } catch { /* CONFIG is often turned off on managed Redis */ }
       }
-      return out;
+      return { info: out, pings: times };
     });
   }
 
