@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import axios from 'axios'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   AlertTriangle, Bot, CheckCircle2, ChevronDown, ChevronRight, Copy, Download, KeyRound, Pencil, Plug, Plus, Power, RotateCcw, Trash2, XCircle,
@@ -482,6 +483,8 @@ function AccessRow({ a, status, onEdit, onSettings }: { a: DbAccess; status?: Ga
   const qc = useQueryClient()
   const [open, setOpen] = useState(false)
   const [confirmRemove, setConfirmRemove] = useState<'normal' | 'force' | null>(null)
+  const [removeError, setRemoveError] = useState<string | null>(null)
+  const askRemove = (mode: 'normal' | 'force' | null) => { setRemoveError(null); setConfirmRemove(mode) }
   const now = useNow(30_000)
   const state = accessState(a, now)
   const refresh = () => qc.invalidateQueries({ queryKey: ['db-access'] })
@@ -503,11 +506,27 @@ function AccessRow({ a, status, onEdit, onSettings }: { a: DbAccess; status?: Ga
     mutationFn: (force: boolean) => dbAccessApi.remove(a.id, force),
     onSuccess: (r) => {
       refresh()
-      setConfirmRemove(null)
+      askRemove(null)
       if (r.data.data.warning) toast.error(r.data.data.warning)
       else toast.success('Access removed, and its database user dropped')
     },
-    onError: (e: unknown) => { setConfirmRemove('force'); toast.error(getApiErrorMessage(e, 'Could not remove it')) },
+    onError: (e: unknown) => {
+      const status = axios.isAxiosError(e) ? e.response?.status : undefined
+      // Already gone (removed in another tab, or by an earlier try that answered late)
+      if (status === 404) {
+        refresh()
+        askRemove(null)
+        toast.success('The access was already removed')
+        return
+      }
+      const message = axios.isAxiosError(e) && e.code === 'ECONNABORTED'
+        ? 'DbBackup did not answer in time. The access is turned off; reload the page to see whether it was removed, or try again.'
+        : getApiErrorMessage(e, 'Could not remove it')
+      // 502: the access is off but its database user could not be dropped; offer to remove it anyway
+      setConfirmRemove(status === 502 ? 'force' : 'normal')
+      setRemoveError(message)
+      toast.error(message)
+    },
   })
 
   return (
@@ -546,7 +565,7 @@ function AccessRow({ a, status, onEdit, onSettings }: { a: DbAccess; status?: Ga
             <Button size="sm" variant="outline" loading={password.isPending} onClick={() => password.mutate()}>
               <KeyRound className="h-3.5 w-3.5" />New password
             </Button>
-            <Button size="sm" variant="ghost" className="text-red-600" onClick={() => setConfirmRemove('normal')}>
+            <Button size="sm" variant="ghost" className="text-red-600" onClick={() => askRemove('normal')}>
               <Trash2 className="h-3.5 w-3.5" />Remove
             </Button>
           </div>
@@ -559,13 +578,16 @@ function AccessRow({ a, status, onEdit, onSettings }: { a: DbAccess; status?: Ga
       )}
       <ConfirmDialog
         open={confirmRemove !== null}
-        onClose={() => setConfirmRemove(null)}
+        onClose={() => askRemove(null)}
         onConfirm={() => remove.mutate(confirmRemove === 'force')}
         loading={remove.isPending}
         title={confirmRemove === 'force' ? 'Remove anyway?' : `Remove ${a.name}'s access?`}
-        description={confirmRemove === 'force'
-          ? 'The database user behind it could not be dropped (see the message). Remove the access from DbBackup anyway? It stays turned off; drop that user on the database yourself.'
-          : `${a.username} can no longer log in, open sessions end now, and the database user DbBackup made for it is dropped. The query log goes too.`}
+        description={<>
+          {confirmRemove === 'force'
+            ? 'The database user behind it could not be dropped. Remove the access from DbBackup anyway? It stays turned off; drop that user on the database yourself.'
+            : `${a.username} can no longer log in, open sessions end now, and the database user DbBackup made for it is dropped. The query log goes too.`}
+          {removeError && <span role="alert" className="mt-2 block rounded bg-red-50 px-2 py-1.5 text-xs text-red-700 break-words">{removeError}</span>}
+        </>}
         confirmLabel={confirmRemove === 'force' ? 'Remove anyway' : 'Remove'}
       />
     </div>
