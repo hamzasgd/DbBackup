@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { mysqlReadings, type MySQLSnapshot, type ProcessRow } from './mysql';
+import { mysqlReadings, replicaStatus, type MySQLSnapshot, type ProcessRow } from './mysql';
 import { postgresReadings } from './postgres';
 import { redisReadings } from './redis';
 import { errorText } from './types';
@@ -244,5 +244,38 @@ describe('missRate', () => {
     expect(missRate(110, 2100, { readsTotal: 10, requestsTotal: 100 }).value).toBe(5);
     // counters reset by a restart
     expect(missRate(50, 2000, { readsTotal: 1000, requestsTotal: 90000 }).value).toBe(2.5);
+  });
+});
+
+describe('replicaStatus', () => {
+  const fail = (errno: number, message: string) => Object.assign(new Error(message), { errno });
+  const server = (answers: Record<string, () => unknown>) => {
+    const asked: string[] = [];
+    const run = async (sql: string) => { asked.push(sql); return answers[sql]() as Record<string, string>[]; };
+    return { asked, run };
+  };
+
+  it('reads SHOW REPLICA STATUS, and is null on a server that is not a replica', async () => {
+    const s = server({ 'SHOW REPLICA STATUS': () => [] });
+    expect(await replicaStatus(s.run)).toBeNull();
+    expect(s.asked).toEqual(['SHOW REPLICA STATUS']);
+  });
+
+  it('falls back to SHOW SLAVE STATUS on a server that does not know the new words', async () => {
+    const s = server({
+      'SHOW REPLICA STATUS': () => { throw fail(1064, 'You have an error in your SQL syntax'); },
+      'SHOW SLAVE STATUS': () => [{ Seconds_Behind_Master: 3 }],
+    });
+    expect(await replicaStatus(s.run)).toEqual({ Seconds_Behind_Master: 3 });
+  });
+
+  it('keeps the real reason, rather than the syntax error of the old words on MySQL 8.4', async () => {
+    const s = server({
+      'SHOW REPLICA STATUS': () => { throw fail(1227, 'Access denied; you need (at least one of) the SUPER, REPLICATION CLIENT privilege(s)'); },
+      'SHOW SLAVE STATUS': () => { throw fail(1064, 'You have an error in your SQL syntax'); },
+    });
+    const e = await replicaStatus(s.run).catch((x: unknown) => x);
+    expect(errorText(e)).toMatch(/^Permission denied: .*REPLICATION CLIENT/);
+    expect(s.asked).toEqual(['SHOW REPLICA STATUS']);
   });
 });
