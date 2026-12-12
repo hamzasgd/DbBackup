@@ -74,6 +74,7 @@ function NotificationsTab() {
     notifyOnRetention: false,
     notifyOnLogin: true,
     notifyOnStorage: true,
+    notifyOnMonitor: true,
   })
 
   // Copy server settings into the editable form when a new response arrives
@@ -112,6 +113,7 @@ function NotificationsTab() {
         notifyOnRetention: s.notifyOnRetention ?? prev.notifyOnRetention,
         notifyOnLogin: s.notifyOnLogin ?? prev.notifyOnLogin,
         notifyOnStorage: s.notifyOnStorage ?? prev.notifyOnStorage,
+        notifyOnMonitor: s.notifyOnMonitor ?? prev.notifyOnMonitor,
       }))
     }
   }
@@ -163,6 +165,7 @@ function NotificationsTab() {
           <Toggle checked={form.notifyOnRetention} onChange={(v) => setForm(f => ({ ...f, notifyOnRetention: v }))} label="Old backups are deleted by retention policy" />
           <Toggle checked={form.notifyOnLogin} onChange={(v) => setForm(f => ({ ...f, notifyOnLogin: v }))} label="Login alerts — new sign-in or wrong-password attempt" />
           <Toggle checked={form.notifyOnStorage} onChange={(v) => setForm(f => ({ ...f, notifyOnStorage: v }))} label="Storage threshold — local disk / S3 / Google Drive above limit %" />
+          <Toggle checked={form.notifyOnMonitor} onChange={(v) => setForm(f => ({ ...f, notifyOnMonitor: v }))} label="A database monitor changes level (connections, long queries, response time…)" />
         </CardContent>
       </Card>
 

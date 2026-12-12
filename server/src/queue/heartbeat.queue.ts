@@ -3,6 +3,7 @@ import { getRedisConfig } from '../config/redis';
 import { runHeartbeatChecks } from '../services/heartbeat.service';
 import { runStorageChecks } from '../services/storage-alerts.service';
 import { runBackupWatchdog } from '../services/backup-watchdog.service';
+import { runMonitorChecks } from '../services/monitors/monitor.service';
 import { prisma } from '../config/database';
 import { logger } from '../config/logger';
 
@@ -38,6 +39,14 @@ export function createHeartbeatWorker(): Worker {
       const summary = await runHeartbeatChecks();
       if (summary.checked > 0) {
         logger.info(`💓  Heartbeat: ${summary.up} up / ${summary.down} down (${summary.checked} checked)`);
+      }
+
+      // Database monitors, on the same tick; a failure here never stops the checks below
+      try {
+        const m = await runMonitorChecks();
+        if (m.alerts > 0) logger.info(`📈  Monitors: ${m.connections} connections checked, ${m.alerts} alerts`);
+      } catch (err) {
+        logger.warn('Monitor checks failed:', err);
       }
 
       // Storage threshold alerts (self-throttled to hourly)

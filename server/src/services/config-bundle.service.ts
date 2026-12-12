@@ -1,5 +1,7 @@
 import { randomUUID as uuidv4 } from 'crypto';
 import { prisma } from '../config/database';
+import type { Prisma } from '@prisma/client';
+import { isMonitorKind } from './monitors/registry';
 import { logger } from '../config/logger';
 import { logAudit } from './audit.service';
 import { AppError } from '../middleware/errorHandler';
@@ -22,7 +24,7 @@ const NOTIFICATION_FIELDS = [
   'slackEnabled', 'slackWebhookUrl', 'ntfyEnabled', 'ntfyServerUrl', 'ntfyTopic',
   'telegramEnabled', 'telegramBotToken', 'telegramChatId', 'discordEnabled', 'discordWebhookUrl',
   'whatsappEnabled', 'whatsappPhoneNumberId', 'whatsappAccessToken', 'whatsappRecipient',
-  'notifyOnSuccess', 'notifyOnFailure', 'notifyOnRetention', 'notifyOnLogin', 'notifyOnStorage',
+  'notifyOnSuccess', 'notifyOnFailure', 'notifyOnRetention', 'notifyOnLogin', 'notifyOnStorage', 'notifyOnMonitor',
 ] as const;
 const CONNECTION_TYPES = ['MYSQL', 'MARIADB', 'POSTGRESQL', 'MONGODB', 'REDIS'];
 
@@ -83,12 +85,13 @@ function deriveKey(passphrase: string, salt: Buffer, strong: boolean): Buffer {
 
 export async function exportBundle(userId: string, passphrase: string): Promise<Buffer> {
   // Gather everything
-  const [connections, schedules, notifSettings, storageSettings, mcpKeys] = await Promise.all([
+  const [connections, schedules, notifSettings, storageSettings, mcpKeys, monitors] = await Promise.all([
     prisma.connection.findMany({ where: { userId } }),
     prisma.schedule.findMany({ where: { connection: { userId } } }),
     prisma.notificationSettings.findUnique({ where: { userId } }),
     prisma.storageSettings.findUnique({ where: { userId } }),
     prisma.mcpApiKey.findMany({ where: { userId, revokedAt: null } }),
+    prisma.monitor.findMany({ where: { userId, connectionId: { not: null } } }),
   ]);
 
   // Strip fields that shouldn't be in the bundle; secrets in plain text (see BUNDLE_VERSION)
@@ -116,6 +119,10 @@ export async function exportBundle(userId: string, passphrase: string): Promise<
     notificationSettings: cleanNotif,
     storageSettings: cleanStorage,
     mcpKeys: cleanMcpKeys,
+    // Only what was set; the state is read again on the importing server
+    monitors: monitors.map((m) => ({
+      kind: m.kind, enabled: m.enabled, warnAt: m.warnAt, critAt: m.critAt, options: m.options, _originalConnectionId: m.connectionId,
+    })),
   };
 
   // Encrypt
@@ -157,6 +164,7 @@ export async function importBundle(userId: string, data: Buffer, passphrase: str
     schedules: Array<Record<string, unknown> & { _originalConnectionId?: string }>;
     notificationSettings?: Record<string, unknown>;
     storageSettings?: Record<string, unknown>;
+    monitors?: Array<Record<string, unknown> & { _originalConnectionId?: string }>;
   };
 
   // Older bundles hold ciphertext made with the exporting server's key, which
@@ -275,6 +283,23 @@ export async function importBundle(userId: string, data: Buffer, passphrase: str
       },
     });
     schedCount++;
+  }
+
+  // Import monitor settings (remap connectionId); unknown kinds from a newer version are left out
+  const optNum = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+  for (const m of bundle.monitors ?? []) {
+    const connectionId = m._originalConnectionId ? idMap.get(m._originalConnectionId) : null;
+    const kind = String(m.kind ?? '');
+    if (!connectionId || !isMonitorKind(kind)) continue;
+    await prisma.monitor.create({
+      data: {
+        userId, connectionId, kind,
+        enabled: Boolean(m.enabled ?? true),
+        warnAt: optNum(m.warnAt),
+        critAt: optNum(m.critAt),
+        ...(m.options && typeof m.options === 'object' ? { options: m.options as Prisma.InputJsonValue } : {}),
+      },
+    });
   }
 
   // Import notification settings

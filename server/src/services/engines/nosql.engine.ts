@@ -232,6 +232,28 @@ export class RedisEngine extends CliEngine {
     }
   }
 
+  /**
+   * The fields of `INFO <section>` for each section (e.g. clients, memory), read over one tunnel / TLS relay.
+   * `config` names are read with CONFIG GET as well; a server that refuses CONFIG (managed Redis) leaves them out
+   */
+  async info(sections: string[], config: string[] = [], timeoutMs = 5000): Promise<Record<string, string>> {
+    return this.withServer(async (cli) => {
+      const out: Record<string, string> = {};
+      for (const section of sections) {
+        const { stdout } = await cli(['INFO', section], timeoutMs);
+        if (/^(ERR|NOAUTH|WRONGPASS)/m.test(stdout)) throw new Error(stdout.trim().slice(0, 200));
+        Object.assign(out, parseRedisInfo(stdout));
+      }
+      for (const name of config) {
+        try {
+          const lines = (await cli(['CONFIG', 'GET', name], timeoutMs)).stdout.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+          if (lines.length >= 2 && lines[0] === name && !(name in out)) out[name] = lines[1];
+        } catch { /* CONFIG is often turned off on managed Redis */ }
+      }
+      return out;
+    });
+  }
+
   async testConnection(): Promise<TestConnectionResult> {
     try {
       return await this.withServer(async (cli) => {
@@ -295,3 +317,14 @@ export class RedisEngine extends CliEngine {
 
 // keep the writer import referenced (parity with other engines)
 void createWriteStream;
+
+/** `INFO` output ("# Clients\r\nconnected_clients:3\r\n...") as name → value */
+export function parseRedisInfo(text: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const line of text.split(/\r?\n/)) {
+    if (!line || line.startsWith('#')) continue;
+    const i = line.indexOf(':');
+    if (i > 0) out[line.slice(0, i)] = line.slice(i + 1).trim();
+  }
+  return out;
+}

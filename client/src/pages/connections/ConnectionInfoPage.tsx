@@ -9,6 +9,7 @@ import { connectionsApi, type TableInfo } from '../../services/connections.servi
 import { formatBytes, cn } from '../../lib/utils'
 import { toast } from '../../store/toast.store'
 import api from '../../lib/api'
+import { MonitorsCard } from '../../components/monitors/MonitorsCard'
 
 type ExportFormat = 'json' | 'csv' | 'sql'
 type SortOption = 'name-asc' | 'rows-desc' | 'physical-desc' | 'logical-desc' | 'idx-pct-desc' | 'extra-pct-desc'
@@ -336,6 +337,7 @@ export default function ConnectionInfoPage() {
       </div>
 
       <HeartbeatCard connectionId={id!} />
+      <MonitorsCard connectionId={id!} />
 
       {/* Stats bar */}
       {info && (

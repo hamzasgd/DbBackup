@@ -26,7 +26,15 @@ export type NotificationEventType =
   | 'LOGIN_IP_LOCKOUT'
   | 'LOGIN_BRUTE_FORCE_SUSPECT'
   | 'BACKUP_STALE'
-  | 'DRILL_FAILED';
+  | 'DRILL_FAILED'
+  | 'MONITOR_WARNING'
+  | 'MONITOR_CRITICAL'
+  | 'MONITOR_RECOVERED';
+
+/** Shown in red (and sent as urgent where the channel has priorities) */
+function isAlarm(event: NotificationEventType): boolean {
+  return event.includes('FAILED') || event === 'MONITOR_CRITICAL';
+}
 
 export interface NotificationPayload {
   event: NotificationEventType;
@@ -101,7 +109,7 @@ async function sendEmail(
         .join('')
     : '';
 
-  const isFailure = payload.event.includes('FAILED');
+  const isFailure = isAlarm(payload.event);
 
   await transporter.sendMail({
     from: `"DbBackup" <${settings.smtpUser || 'noreply@dbbackup.local'}>`,
@@ -123,7 +131,7 @@ async function sendEmail(
 }
 
 async function sendSlack(webhookUrl: string, payload: NotificationPayload): Promise<void> {
-  const isFailure = payload.event.includes('FAILED');
+  const isFailure = isAlarm(payload.event);
   const color = isFailure ? '#dc2626' : '#16a34a';
   const fields = payload.details
     ? Object.entries(payload.details).map(([k, v]) => ({ title: k, value: String(v), short: true }))
@@ -151,7 +159,7 @@ async function sendNtfy(settings: { serverUrl?: string | null; topic: string }, 
   await assertSafeEndpoint(server); // SSRF guard on the user-supplied ntfy server URL
   await fetch(`${server}/${settings.topic}`, {
     method: 'POST',
-    headers: { Title: payload.title, Priority: payload.event.includes('FAILED') || payload.event.includes('DOWN') ? 'urgent' : 'default', Tags: 'floppy_disk' },
+    headers: { Title: payload.title, Priority: isAlarm(payload.event) || payload.event.includes('DOWN') ? 'urgent' : payload.event === 'MONITOR_WARNING' ? 'high' : 'default', Tags: 'floppy_disk' },
     body: `${payload.message}${payload.details ? '\n' + Object.entries(payload.details).map(([k, v]) => `${k}: ${v}`).join('\n') : ''}`,
   });
 }
@@ -201,13 +209,16 @@ export async function notify(userId: string, payload: NotificationPayload): Prom
     const isRetention = payload.event === 'RETENTION_CLEANUP';
     const isLogin = payload.event === 'LOGIN' || payload.event === 'PASSKEY_LOGIN';
     const isStorage = payload.event === 'STORAGE_THRESHOLD';
+    // Monitors have their own switch, whatever their level (the names hold neither FAILED nor COMPLETED)
+    const isMonitor = payload.event.startsWith('MONITOR_');
 
     const shouldSend =
       (isFailure && settings.notifyOnFailure) ||
       (isSuccess && settings.notifyOnSuccess) ||
       (isRetention && settings.notifyOnRetention) ||
       (isLogin && settings.notifyOnLogin) ||
-      (isStorage && settings.notifyOnStorage);
+      (isStorage && settings.notifyOnStorage) ||
+      (isMonitor && settings.notifyOnMonitor);
 
     if (!shouldSend) return;
 

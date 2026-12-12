@@ -34,7 +34,7 @@ export async function upsertNotificationSettings(req: AuthRequest, res: Response
     const {
       emailEnabled, emailAddress, smtpHost, smtpPort, smtpUser, smtpPass,
       smtpSecure, slackEnabled, slackWebhookUrl,
-      notifyOnSuccess, notifyOnFailure, notifyOnRetention, notifyOnLogin, notifyOnStorage,
+      notifyOnSuccess, notifyOnFailure, notifyOnRetention, notifyOnLogin, notifyOnStorage, notifyOnMonitor,
       ntfyEnabled, ntfyServerUrl, ntfyTopic,
       telegramEnabled, telegramBotToken, telegramChatId,
       discordEnabled, discordWebhookUrl,
@@ -68,6 +68,7 @@ export async function upsertNotificationSettings(req: AuthRequest, res: Response
     if (notifyOnRetention !== undefined) data.notifyOnRetention = notifyOnRetention;
     if (notifyOnLogin !== undefined) data.notifyOnLogin = notifyOnLogin;
     if (notifyOnStorage !== undefined) data.notifyOnStorage = notifyOnStorage;
+    if (notifyOnMonitor !== undefined) data.notifyOnMonitor = notifyOnMonitor;
     if (discordEnabled !== undefined) data.discordEnabled = discordEnabled;
     if (whatsappEnabled !== undefined) data.whatsappEnabled = whatsappEnabled;
     if (whatsappPhoneNumberId !== undefined) data.whatsappPhoneNumberId = whatsappPhoneNumberId || null;

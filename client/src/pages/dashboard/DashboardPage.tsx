@@ -4,13 +4,14 @@ import { Link, useNavigate } from 'react-router-dom'
 import {
   Database, HardDrive, Clock, CheckCircle2, Activity, Plus, Zap,
   TrendingUp, ShieldCheck, ShieldAlert, LogIn, LogOut, KeyRound, Trash2,
-  Settings2, Bot, HardDriveDownload,
+  Settings2, Bot, HardDriveDownload, AlertTriangle,
 } from 'lucide-react'
 import { connectionsApi } from '../../services/connections.service'
 import { backupsApi } from '../../services/backups.service'
 import { schedulesApi } from '../../services/schedules.service'
 import { storageApi } from '../../services/settings.service'
 import { auditApi } from '../../services/audit.service'
+import { monitorsApi } from '../../services/monitors.service'
 import { useAuthStore } from '../../store/auth.store'
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/Card'
 import { Badge } from '../../components/ui/Badge'
@@ -179,6 +180,7 @@ export default function DashboardPage() {
   const { data: schedulesData } = useQuery({ queryKey: ['schedules'], queryFn: () => schedulesApi.getAll() })
   const { data: usageData } = useQuery({ queryKey: ['storage-usage'], queryFn: () => storageApi.usage() })
   const { data: auditData, isLoading: auditLoading } = useQuery({ queryKey: ['audit-logs', 'dash'], queryFn: () => auditApi.getAll({ limit: 8 }) })
+  const { data: monitorsData } = useQuery({ queryKey: ['monitors', 'all'], queryFn: () => monitorsApi.list(), refetchInterval: 60_000 })
 
   // "Now" for the 30-day window: when the backups were last fetched (pure; refreshes with each refetch)
   const [mountedAt] = useState(() => new Date().getTime())
@@ -190,6 +192,9 @@ export default function DashboardPage() {
   const schedules = schedulesData?.data.data ?? []
   const usage = usageData?.data.data
   const events = auditData?.data.data.logs ?? []
+  const monitorCounts = monitorsData?.data.data.counts
+  const monitorTotal = monitorsData?.data.data.monitors.length ?? 0
+  const monitorProblems = (monitorCounts?.critical ?? 0) + (monitorCounts?.warning ?? 0)
 
   // 30-day window stats
   const since30 = now - 30 * DAY
@@ -265,7 +270,7 @@ export default function DashboardPage() {
       ) : (
         <>
           {/* Stats */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+          <div className={cn('grid grid-cols-1 sm:grid-cols-2 gap-4', monitorTotal > 0 ? 'xl:grid-cols-5' : 'xl:grid-cols-4')}>
             <StatCard
               icon={Database} tone="blue" label="Connections" value={connections.length}
               sub={withHeartbeat.length > 0
@@ -291,6 +296,21 @@ export default function DashboardPage() {
               icon={Clock} tone="amber" label="Active schedules" value={activeSchedules.length}
               sub={nextRun ? `next run ${timeAgo(nextRun) === 'just now' ? 'now' : `in ~${timeAgo(nextRun).replace(' ago', '')}`}` : 'no runs scheduled'}
             />
+            {monitorTotal > 0 && monitorCounts && (
+              <Link to="/monitors" className="block">
+                <StatCard
+                  icon={monitorProblems > 0 ? AlertTriangle : Activity}
+                  tone={monitorCounts.critical > 0 ? 'red' : monitorCounts.warning > 0 ? 'amber' : 'green'}
+                  label="Monitors"
+                  value={monitorProblems > 0 ? monitorProblems : 'All OK'}
+                  sub={monitorProblems > 0
+                    ? <span className={monitorCounts.critical > 0 ? 'text-red-600 font-medium' : 'text-amber-600 font-medium'}>
+                        {monitorCounts.critical} critical · {monitorCounts.warning} warning
+                      </span>
+                    : `${monitorCounts.ok} of ${monitorTotal} OK`}
+                />
+              </Link>
+            )}
           </div>
 
           {/* Chart + storage */}
