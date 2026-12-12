@@ -140,6 +140,7 @@ model User {
   dataSyncRuns         DataSyncRun[]
   liveSyncs            LiveSync[]
   dbAccesses           DbAccess[]
+  monitors             Monitor[]
   createdAt            DateTime        @default(now())
   updatedAt            DateTime        @updatedAt
 
@@ -215,6 +216,7 @@ model Connection {
   /// sync or migration into it) and the connection can't be deleted while it is on
   writeProtected  Boolean @default(false)
   heartbeats       ConnectionHeartbeat[]
+  monitors         Monitor[]
   // Watchdog: alert when no completed backup within this many hours (null = off)
   expectedBackupHours Int?
 
@@ -565,6 +567,53 @@ model Migration {
   @@map("migrations")
 }
 
+/// A check on a database (or on DbBackup's own data about it), rated OK, warning or critical against its thresholds
+/// on every heartbeat tick. The kinds are in server/src/services/monitors/registry.ts
+model Monitor {
+  id             String          @id @default(uuid())
+  userId         String
+  user           User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// Null: a monitor of the account rather than of one connection
+  connectionId   String?
+  connection     Connection?     @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  kind           String
+  enabled        Boolean         @default(true)
+  warnAt         Float?
+  critAt         Float?
+  options        Json?
+  /// OK | WARNING | CRITICAL | UNKNOWN | NOT_APPLICABLE
+  level          String          @default("UNKNOWN")
+  levelSince     DateTime        @default(now())
+  /// Checks in a row below the current level: a monitor goes down a level only after two
+  calmChecks     Int             @default(0)
+  lastValue      Float?
+  lastDetail     Json?
+  lastError      String?
+  lastCheckedAt  DateTime?
+  lastNotifiedAt DateTime?
+  /// The level the last alert told of (null: none yet, taken as OK)
+  notifiedLevel  String?
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+  samples        MonitorSample[]
+
+  @@unique([connectionId, kind])
+  @@index([userId])
+  @@map("monitors")
+}
+
+model MonitorSample {
+  id        String   @id @default(uuid())
+  monitorId String
+  monitor   Monitor  @relation(fields: [monitorId], references: [id], onDelete: Cascade)
+  at        DateTime @default(now())
+  value     Float?
+  level     String
+
+  @@index([monitorId, at])
+  @@map("monitor_samples")
+}
+
 model NotificationSettings {
   id                String   @id @default(uuid())
   userId            String   @unique
@@ -595,6 +644,8 @@ model NotificationSettings {
   notifyOnRetention Boolean  @default(false)
   notifyOnLogin     Boolean  @default(true)
   notifyOnStorage   Boolean  @default(true)
+  /// A database monitor changes level (OK / warning / critical)
+  notifyOnMonitor   Boolean  @default(true)
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
 

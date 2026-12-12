@@ -18,6 +18,7 @@ import MigrationsPage from './pages/migrations/MigrationsPage'
 import DataSyncPage from './pages/data-sync/DataSyncPage'
 import DbAccessPage from './pages/db-access/DbAccessPage'
 import AuditLogsPage from './pages/audit/AuditLogsPage'
+import MonitorsPage from './pages/monitors/MonitorsPage'
 import AdminPage from './pages/admin/AdminPage'
 import AdminUserDetailPage from './pages/admin/AdminUserDetailPage'
 import { AdminRoute } from './components/layout/AdminRoute'
@@ -46,6 +47,7 @@ function App() {
               <Route path="/sync/:id" element={<Navigate to="/data-sync" replace />} />
               <Route path="/settings" element={<SettingsPage />} />
               <Route path="/audit" element={<AuditLogsPage />} />
+              <Route path="/monitors" element={<MonitorsPage />} />
               <Route element={<AdminRoute />}>
                 <Route path="/admin" element={<AdminPage />} />
                 <Route path="/admin/users/:id" element={<AdminUserDetailPage />} />

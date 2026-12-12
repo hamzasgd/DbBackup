@@ -7,6 +7,8 @@ import { engineFactory } from './engines/engine.factory';
 import { addBackupJob } from '../queue/backup.queue';
 import { getHeartbeatSummary } from './heartbeat.service';
 import { getStorageUsage } from './storage-alerts.service';
+import { MONITORS, isMonitorKind, describeValue, type MonitorKind } from './monitors/registry';
+import { thresholds } from './monitors/monitor.service';
 import { deleteBackupArtifact } from './storage.service';
 import { MCP_KEY_TRIGGER } from './retention.service';
 import { verifyBackup } from './verification.service';
@@ -235,6 +237,33 @@ export const MCP_TOOLS: McpToolDef[] = [
         stats24h: summary.stats24h,
         recentChecks: summary.history.slice(0, 10),
       });
+    },
+  },
+  {
+    name: 'monitor_status',
+    description: 'Database monitors (connections in use, long-running queries, response time, database accesses at their limit): '
+      + 'each one\'s level (OK, WARNING, CRITICAL, UNKNOWN), value and thresholds. With connectionId, that connection only.',
+    scope: 'read',
+    inputSchema: {
+      type: 'object',
+      properties: { connectionId: { type: 'string' } },
+    },
+    async handler(args, ctx) {
+      const connectionId = args.connectionId ? (await ownedConnection(ctx, args.connectionId)).id : undefined;
+      const rows = await prisma.monitor.findMany({
+        where: { userId: ctx.userId, enabled: true, connectionId: connectionId ?? { not: null } },
+        include: { connection: { select: { name: true } } },
+      });
+      return short(rows.filter((m) => isMonitorKind(m.kind)).map((m) => {
+        const kind = m.kind as MonitorKind;
+        const t = thresholds(m);
+        return {
+          connection: m.connection?.name, connectionId: m.connectionId, monitor: MONITORS[kind].label, kind,
+          level: m.level, since: m.levelSince, value: m.lastValue, unit: MONITORS[kind].unit,
+          said: describeValue(kind, m.lastValue, m.lastDetail as Record<string, unknown> | null),
+          warnAt: t.warnAt, critAt: t.critAt, error: m.lastError, checkedAt: m.lastCheckedAt,
+        };
+      }), 4000);
     },
   },
   {

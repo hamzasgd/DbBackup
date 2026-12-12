@@ -42,6 +42,8 @@ const ACTION_GROUPS: Record<string, { label: string; color: string }> = {
   LOGIN_IP_LOCKOUT: { label: 'IP locked', color: 'bg-red-100 text-red-700' },
   LOGIN_BRUTE_FORCE_SUSPECT: { label: 'Brute force', color: 'bg-red-100 text-red-700' },
   LOGIN_BLOCKED_LOCKDOWN: { label: 'Lockdown block', color: 'bg-orange-100 text-orange-700' },
+  MONITOR_LEVEL: { label: 'Monitor level', color: 'bg-amber-100 text-amber-700' },
+  MONITOR_UPDATE: { label: 'Monitor changed', color: 'bg-yellow-100 text-yellow-700' },
 }
 
 const RESOURCE_LABELS: Record<string, string> = {

@@ -1,7 +1,7 @@
 import { NavLink, useNavigate, useLocation } from 'react-router-dom'
 import {
   Database, HardDrive, Clock, LayoutDashboard,
-  LogOut, Settings, ChevronRight, ArrowLeftRight, Menu, X, History, ShieldCheck, GitCompareArrows, KeyRound,
+  LogOut, Settings, ChevronRight, ArrowLeftRight, Menu, X, History, ShieldCheck, GitCompareArrows, KeyRound, Activity,
 } from 'lucide-react'
 import { useState, useEffect } from 'react'
 import { useAuthStore } from '../../store/auth.store'
@@ -15,6 +15,7 @@ const navGroups: { title: string; items: { to: string; icon: React.ElementType; 
     title: 'Overview',
     items: [
       { to: '/dashboard', icon: LayoutDashboard, label: 'Dashboard' },
+      { to: '/monitors', icon: Activity, label: 'Monitors' },
       { to: '/audit', icon: History, label: 'Activity Logs' },
     ],
   },

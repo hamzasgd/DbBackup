@@ -27,6 +27,7 @@ export interface NotificationSettings {
   notifyOnRetention: boolean
   notifyOnLogin: boolean
   notifyOnStorage: boolean
+  notifyOnMonitor?: boolean
 }
 
 export interface StorageSettings {

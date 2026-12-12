@@ -185,3 +185,11 @@ export const adminConnectionLimitSchema = z.object({
 export const adminRetentionLimitSchema = z.object({
   maxRetentionDays: z.number().int().positive().nullable(),
 });
+
+// Database monitors: a threshold left out keeps its value, null goes back to the default
+const monitorThreshold = z.number().finite().min(0).max(1_000_000).nullable().optional();
+export const monitorUpdateSchema = z.object({
+  enabled: z.boolean().optional(),
+  warnAt: monitorThreshold,
+  critAt: monitorThreshold,
+}).strict();
