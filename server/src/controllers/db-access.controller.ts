@@ -13,8 +13,9 @@ import {
   wantedBackendState, DATABASE_PRIVILEGES, TABLE_PRIVILEGES,
 } from '../services/db-gateway/provision';
 import {
-  activeSessionCount, closeAccessSessions, closeGatewaySession, gatewayConfig, gatewayTrust, getGatewayStatus, syncBackendUser,
+  activeSessionCount, closeAccessSessions, closeGatewaySession, gatewayConfig, gatewayTrust, getGatewayStatus, mcpAccessPool, syncBackendUser,
 } from '../services/db-gateway/gateway.service';
+import { generateAccessMcpKey } from '../services/db-gateway/mcp-access.service';
 
 const SUPPORTED = new Set(['MYSQL', 'MARIADB']);
 
@@ -33,6 +34,10 @@ const view = (a: DbAccess & { connection?: { name: string; type: string } | null
   lastUsedAt: a.lastUsedAt,
   createdAt: a.createdAt,
   activeSessions: activeSessionCount(a.id),
+  mcpEnabled: a.mcpEnabled,
+  mcpOnly: a.mcpOnly,
+  mcpRowLimit: a.mcpRowLimit,
+  mcpKeyPrefix: a.mcpKeyPrefix,
 });
 
 /** The name the gateway's root certificate is downloaded as, and that the generated command refers to */
@@ -292,6 +297,41 @@ export async function resetAccessPassword(req: AuthRequest, res: Response, next:
     }
     await logAuditReq(req, req.user!.userId, 'UPDATE', 'db_access', { id: a.id, username: a.username, passwordReset: true });
     res.json({ success: true, data: { settings: clientSettings(a, password) } });
+  } catch (err) { next(err); }
+}
+
+/**
+ * AI access (MCP): turn it on (a token is made and shown once) or off (the token stops working), make it the only
+ * way in, change its row limit, or get a new token. Its MCP session is ended when the token changes or it is off
+ */
+export async function setAccessMcp(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const a = await ownAccess(req);
+    const body = req.body as { enabled?: boolean; mcpOnly?: boolean; rowLimit?: number; regenerate?: boolean };
+    const enabled = body.enabled ?? a.mcpEnabled;
+    // Only through MCP, with MCP off, would leave no way in at all
+    const mcpOnly = enabled ? (body.mcpOnly ?? a.mcpOnly) : false;
+    const newToken = enabled && (!a.mcpKeyHash || !!body.regenerate);
+    const key = newToken ? generateAccessMcpKey() : null;
+    const updated = await prisma.dbAccess.update({
+      where: { id: a.id },
+      data: {
+        mcpEnabled: enabled,
+        mcpOnly,
+        mcpRowLimit: body.rowLimit ?? a.mcpRowLimit,
+        ...(key ? { mcpKeyHash: key.hash, mcpKeyPrefix: key.prefix } : {}),
+        ...(!enabled ? { mcpKeyHash: null, mcpKeyPrefix: null } : {}),
+      },
+      include: { connection: { select: { name: true, type: true } } },
+    });
+    // The old token's session goes with it
+    if (!enabled || (newToken && a.mcpKeyHash)) mcpAccessPool.close(a.id);
+    // Password sessions end at once when the access becomes MCP only
+    if (mcpOnly && !a.mcpOnly) closeAccessSessions(a.id, 'This access can now only be used through MCP');
+    await logAuditReq(req, req.user!.userId, 'UPDATE', 'db_access', {
+      id: a.id, username: a.username, mcp: { enabled, mcpOnly, rowLimit: updated.mcpRowLimit, newToken },
+    });
+    res.json({ success: true, data: { access: view(updated), token: key?.raw ?? null } });
   } catch (err) { next(err); }
 }
 

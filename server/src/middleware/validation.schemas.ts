@@ -124,6 +124,14 @@ export const dbAccessUpdateSchema = z.object({
   enabled: z.boolean().optional(),
 });
 
+/** AI access (MCP) of one access: on/off, MCP only, the row limit, or a new token */
+export const dbAccessMcpSchema = z.object({
+  enabled: z.boolean().optional(),
+  mcpOnly: z.boolean().optional(),
+  rowLimit: z.number().int().min(1).max(5000).optional(),
+  regenerate: z.boolean().optional(),
+});
+
 // Schedule schemas
 export const scheduleSchema = z.object({
   connectionId: z.string().uuid('Invalid connection ID'),

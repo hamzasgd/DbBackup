@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Copy, Download, KeyRound, Pencil, Plug, Plus, Power, Trash2, XCircle,
+  AlertTriangle, Bot, CheckCircle2, ChevronDown, ChevronRight, Copy, Download, KeyRound, Pencil, Plug, Plus, Power, RotateCcw, Trash2, XCircle,
 } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/Card'
 import { Button } from '../../components/ui/Button'
@@ -16,6 +16,7 @@ import {
 import { toast } from '../../store/toast.store'
 import { formatBytes, formatDate, getApiErrorMessage } from '../../lib/utils'
 import { useNow } from '../../hooks/useNow'
+import { ConnectAgentHelper } from '../../components/mcp/ConnectAgentHelper'
 
 type Preset = 'read' | 'write' | 'full' | 'custom'
 
@@ -345,6 +346,7 @@ function Sessions({ access }: { access: DbAccess }) {
             onKeyDown={(e) => { if (e.key === 'Enter') toggle(s.id) }}>
             {open === s.id ? <ChevronDown className="h-4 w-4 text-gray-400" /> : <ChevronRight className="h-4 w-4 text-gray-400" />}
             <span className="text-gray-900">{formatDate(s.startedAt)}</span>
+            {s.source === 'MCP' && <span className="text-[11px] font-medium rounded px-1.5 py-0.5 bg-violet-50 text-violet-700 shrink-0">AI (MCP)</span>}
             <span className="text-gray-500 truncate">{s.clientProgram ?? 'client'} · {s.clientIp}</span>
             <span className="ml-auto text-gray-500 shrink-0">{s.queries} quer{s.queries === 1 ? 'y' : 'ies'}{s.endedAt ? ` · ${formatBytes(s.bytesOut)} sent` : ''}</span>
             {s.endedAt
@@ -353,6 +355,16 @@ function Sessions({ access }: { access: DbAccess }) {
           </div>
           {open === s.id && (
             <div className="px-3 pb-3 space-y-1 max-h-72 overflow-y-auto">
+              {s.clientAttrs && (
+                <div className="text-xs text-gray-500 pb-2 mb-1 border-b border-gray-100">
+                  <p className="mb-1">What the client said about itself (it can say anything):</p>
+                  <div className="flex flex-wrap gap-x-4 gap-y-0.5">
+                    {Object.entries(s.clientAttrs).map(([k, v]) => (
+                      <span key={k} className="break-all"><span className="text-gray-400">{k}</span> {v}</span>
+                    ))}
+                  </div>
+                </div>
+              )}
               {queries.isLoading && <p className="text-xs text-gray-500">Loading…</p>}
               {(queries.data?.data.data.queries ?? []).map((q) => (
                 <div key={q.id} className="flex gap-2 text-xs">
@@ -380,6 +392,87 @@ function Sessions({ access }: { access: DbAccess }) {
         <div className="px-3 py-2">
           <Button variant="outline" size="sm" onClick={() => setShown((n) => n + 50)}>Show more sessions ({sessions.length} of {total})</Button>
         </div>
+      )}
+    </div>
+  )
+}
+
+/** The access's MCP endpoint, for an AI agent: on/off, its token, MCP only, and its row limit */
+function AiAccess({ a }: { a: DbAccess }) {
+  const qc = useQueryClient()
+  // Shown once, right after it is made
+  const [token, setToken] = useState<string | null>(null)
+  const [rowLimit, setRowLimit] = useState(String(a.mcpRowLimit))
+  const set = useMutation({
+    mutationFn: (data: Parameters<typeof dbAccessApi.setMcp>[1]) => dbAccessApi.setMcp(a.id, data),
+    onSuccess: (r, data) => {
+      qc.invalidateQueries({ queryKey: ['db-access'] })
+      setToken(r.data.data.token)
+      if (data.enabled === false) toast.success('AI access turned off; its token no longer works')
+      else if (r.data.data.token) toast.success('New token made: copy it now')
+      else toast.success('Saved')
+    },
+    onError: (e: unknown) => toast.error(getApiErrorMessage(e, 'Could not change AI access')),
+  })
+  const endpoint = `${window.location.origin}/mcp/db`
+  const serverName = `db-${a.username}`.toLowerCase().replace(/[^a-z0-9_-]/g, '-')
+  return (
+    <div className="rounded-lg border border-gray-200 p-3 space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <Bot className="h-4 w-4 text-violet-600" />
+        <p className="text-sm font-medium text-gray-700">AI access (MCP)</p>
+        <span className={`text-[11px] font-medium rounded px-1.5 py-0.5 ${a.mcpEnabled ? 'bg-violet-50 text-violet-700' : 'bg-gray-100 text-gray-600'}`}>
+          {a.mcpEnabled ? 'On' : 'Off'}
+        </span>
+        <div className="ml-auto flex gap-2">
+          {a.mcpEnabled && (
+            <Button size="sm" variant="outline" loading={set.isPending} onClick={() => set.mutate({ regenerate: true })}>
+              <RotateCcw className="h-3.5 w-3.5" />New token
+            </Button>
+          )}
+          <Button size="sm" variant="outline" loading={set.isPending} onClick={() => set.mutate({ enabled: !a.mcpEnabled })}>
+            <Power className="h-3.5 w-3.5" />{a.mcpEnabled ? 'Turn off' : 'Turn on'}
+          </Button>
+        </div>
+      </div>
+      <p className="text-xs text-gray-500">
+        Lets an AI agent (Claude, Cursor, ...) run SQL as this access: the same database, tables and rights, and every
+        statement in the log below, marked <b>AI (MCP)</b>. What it reads is sent to the AI&apos;s provider, so for AI
+        use prefer a read-only access with only the tables it needs.
+      </p>
+      {a.mcpEnabled && (
+        <>
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input type="checkbox" checked={a.mcpOnly} disabled={set.isPending}
+                onChange={(e) => set.mutate({ mcpOnly: e.target.checked })} />
+              Only through MCP <span className="text-xs text-gray-500">(the password stops working)</span>
+            </label>
+            <label className="flex items-center gap-2">
+              Rows per query
+              <Input className="w-24" type="number" min={1} max={5000} value={rowLimit} onChange={(e) => setRowLimit(e.target.value)}
+                onBlur={() => {
+                  const n = Number(rowLimit)
+                  if (Number.isInteger(n) && n >= 1 && n <= 5000 && n !== a.mcpRowLimit) set.mutate({ rowLimit: n })
+                  else setRowLimit(String(a.mcpRowLimit))
+                }} />
+            </label>
+          </div>
+          {token ? (
+            <div className="space-y-2">
+              <p className="text-xs text-amber-700">Copy the token now: DbBackup does not keep it and won&apos;t show it again.</p>
+              <CopyField label="Token" value={token} secret />
+              <ConnectAgentHelper endpoint={endpoint} token={token} name={serverName} />
+            </div>
+          ) : (
+            <div className="space-y-2">
+              <p className="text-xs text-gray-500">
+                Token <code>{a.mcpKeyPrefix}…</code> is in use. Lost it? Make a new one: the old one stops working.
+              </p>
+              <ConnectAgentHelper endpoint={endpoint} name={serverName} placeholder="dbbk_dba_PASTE_YOUR_TOKEN" />
+            </div>
+          )}
+        </>
       )}
     </div>
   )
@@ -428,6 +521,7 @@ function AccessRow({ a, status, onEdit, onSettings }: { a: DbAccess; status?: Ga
             <code className="text-xs text-gray-500">{a.username}</code>
             <span className={`text-[11px] font-medium rounded px-1.5 py-0.5 ${state.cls}`}>{state.label}</span>
             {a.activeSessions > 0 && <span className="text-[11px] font-medium rounded px-1.5 py-0.5 bg-blue-50 text-blue-700">{a.activeSessions} connected</span>}
+            {a.mcpEnabled && <span className="text-[11px] font-medium rounded px-1.5 py-0.5 bg-violet-50 text-violet-700">{a.mcpOnly ? 'AI only' : 'AI'}</span>}
           </div>
           <p className="text-xs text-gray-500 mt-0.5 truncate">
             {a.connectionName} · {a.database} · {rightsSummary(a, status)}
@@ -456,6 +550,7 @@ function AccessRow({ a, status, onEdit, onSettings }: { a: DbAccess; status?: Ga
               <Trash2 className="h-3.5 w-3.5" />Remove
             </Button>
           </div>
+          <AiAccess a={a} />
           <div>
             <p className="text-sm font-medium text-gray-700 mb-2">Sessions</p>
             <Sessions access={a} />

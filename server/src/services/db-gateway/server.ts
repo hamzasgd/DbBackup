@@ -1,7 +1,7 @@
 import net from 'net';
 import tls from 'tls';
 import crypto from 'crypto';
-import type { Duplex } from 'stream';
+import { Duplex } from 'stream';
 import type { TextDecoder } from 'util';
 import type { Packet } from './protocol';
 import { changesOwnAccount } from './statement';
@@ -24,7 +24,23 @@ export interface GatewayAccount {
   expiresAt: Date | null;
   maxConnections: number;
   database: string;
+  /** Only through MCP: logins with the password are refused, internal ones (connectInternal) are let in */
+  mcpOnly?: boolean;
 }
+
+/**
+ * A login from inside DbBackup (its MCP endpoint): no password, no TLS, no per-address limits, since nothing
+ * outside the process can reach the stream. Everything else (the access's state, its connection limit, the
+ * checks on what is sent, the log) is the same as for any client
+ */
+export interface InternalLogin {
+  username: string;
+  /** Where the request that opened it came from */
+  clientIp: string;
+  clientProgram: string;
+}
+
+export type SessionSource = 'GATEWAY' | 'MCP';
 
 /** A connection to the database, opened for one session */
 export interface BackendTarget {
@@ -49,6 +65,10 @@ export interface SessionInfo {
   accountId: string;
   clientIp: string;
   clientProgram: string | null;
+  /** Every connection attribute the client sent, cleaned and cut short (see clientAttributes). Null: none */
+  clientAttrs: Record<string, string> | null;
+  /** GATEWAY: a client logged in with the password. MCP: an internal login (connectInternal) */
+  source: SessionSource;
   serverVersion: string;
 }
 
@@ -110,6 +130,10 @@ const DEFAULT_TLS_HANDSHAKE_MS = 10_000;
 const MAX_USERNAME = 64;
   /** The most addresses kept track of for failed logins (the oldest go first) */
 const MAX_TRACKED_ADDRESSES = 10_000;
+/** How much of what a client says about itself is kept: drivers send about ten short ones */
+const MAX_CLIENT_ATTRS = 32;
+const MAX_CLIENT_ATTR_NAME = 64;
+const MAX_CLIENT_ATTR_VALUE = 256;
 /** The version every client is greeted with unless one is set (DB_GATEWAY_ADVERTISED_VERSION) */
 export const DEFAULT_ADVERTISED_VERSION = '8.0.40';
 /** Commands the gateway refuses that a session may send before it is ended. A client that means no harm sends none */
@@ -132,6 +156,34 @@ export function failureKey(ip: string): string {
 export class AccessUnavailable extends Error {}
 
 /**
+ * Two connected streams, like the two ends of a socket: what one writes, the other reads, in a later turn of the
+ * event loop as over a network. (stream.duplexPair hands it over at once, so an answer the gateway gives itself
+ * would reach the client before the client is listening for it.) Closing one end closes the other
+ */
+export function streamPair(): [Duplex, Duplex] {
+  const sides: Duplex[] = [];
+  const side = (other: () => Duplex) => new Duplex({
+    read() {},
+    write(chunk: Buffer, _encoding, done) {
+      setImmediate(() => {
+        if (!other().destroyed) other().push(chunk);
+        done();
+      });
+    },
+    final(done) {
+      setImmediate(() => {
+        if (!other().destroyed) other().push(null);
+        done();
+      });
+    },
+  });
+  sides.push(side(() => sides[1]), side(() => sides[0]));
+  sides[0].once('close', () => sides[1].destroy());
+  sides[1].once('close', () => sides[0].destroy());
+  return [sides[0], sides[1]];
+}
+
+/**
  * "KILL [QUERY|CONNECTION] <id>", with the id the gateway gave the session. Run on every statement in full:
  * no two `\s*` may sit side by side around an optional token, or long runs of spaces backtrack in O(n²)
  */
@@ -145,7 +197,7 @@ export class GatewayServer {
   /** The version every client is greeted with. Never the database's own: clients get it before they log in */
   private readonly serverVersion: string;
   /** Connections not logged in yet: they hold no session, so stop() ends them itself */
-  private pending = new Set<net.Socket>();
+  private pending = new Set<Duplex>();
   /** Logins in progress, per address */
   private logins = new Map<string, number>();
   /** Logins in progress, per access: they count towards its connection limit */
@@ -290,7 +342,22 @@ export class GatewayServer {
     }
   }
 
-  private async login(sock: net.Socket, ip: string): Promise<void> {
+  /**
+   * A connection into the gateway from inside the process, logged in as `login.username` once a MySQL client
+   * (mysql2, with the returned stream as its `stream`) sends its login. The session is marked MCP
+   */
+  connectInternal(login: InternalLogin): Duplex {
+    const [inside, outside] = streamPair();
+    this.pending.add(inside);
+    inside.once('close', () => this.pending.delete(inside));
+    this.login(inside, login.clientIp, login).catch((e) => {
+      this.report('Internal connection handling failed', e);
+      inside.destroy();
+    });
+    return outside;
+  }
+
+  private async login(sock: Duplex, ip: string, internal?: InternalLogin): Promise<void> {
     const key = failureKey(ip);
     const gatewayId = this.nextId++;
     const scramble = newScramble();
@@ -350,39 +417,49 @@ export class GatewayServer {
         p = await ch.next();
         seq = p.seq;
         hello = parseHandshakeResponse(p.payload);
-      } else if (this.o.requireTls) {
+      } else if (this.o.requireTls && !internal) {
         return refuse(ER_SECURE_TRANSPORT, 'HY000', 'Connections to the DbBackup gateway must use SSL/TLS: turn on SSL (mode REQUIRED) in your client');
       }
 
-      if (this.shutOut(key)) {
+      if (!internal && this.shutOut(key)) {
         return refuse(ER_ACCESS_DENIED, '28000', 'Too many failed logins from your address. Try again in 15 minutes.');
       }
 
+      // An internal login is for the access it names, whatever name the client sent, and has no password
+      if (internal) hello.user = internal.username;
       // The password check. Clients that start with another method are asked to switch.
       // Login names are at most 32 characters: a longer one belongs to nobody, and is neither looked up nor logged in full
       if (hello.user.length > MAX_USERNAME) hello.user = `${hello.user.slice(0, MAX_USERNAME)}…`;
       const account = await this.o.hooks.findAccount(hello.user);
-      let plugin = hello.authPlugin;
-      let token = hello.authData;
-      const usable = (plugin === 'caching_sha2_password' && token.length === 32) || (plugin === 'mysql_native_password' && token.length === 20);
-      if (!usable) {
-        send(buildAuthSwitch('caching_sha2_password', scramble));
-        p = await ch.next();
-        seq = p.seq;
-        plugin = 'caching_sha2_password';
-        token = p.payload;
+      if (internal) {
+        if (!account) return refuse(ER_ACCESS_DENIED, '28000', 'The access was removed');
+      } else {
+        let plugin = hello.authPlugin;
+        let token = hello.authData;
+        const usable = (plugin === 'caching_sha2_password' && token.length === 32) || (plugin === 'mysql_native_password' && token.length === 20);
+        if (!usable) {
+          send(buildAuthSwitch('caching_sha2_password', scramble));
+          p = await ch.next();
+          seq = p.seq;
+          plugin = 'caching_sha2_password';
+          token = p.payload;
+        }
+        // Checked against a dummy hash when the user doesn't exist, so the answer takes the same time
+        const ok = plugin === 'mysql_native_password'
+          ? checkNative(token, scramble, account?.hashNative ?? '00'.repeat(20))
+          : checkSha2(token, scramble, account?.hashSha2 ?? '00'.repeat(32));
+        if (!account || !ok) {
+          this.failed(key);
+          this.o.hooks.loginFailed?.(hello.user, ip, account ? 'wrong password' : 'unknown user');
+          await new Promise((r) => setTimeout(r, 300));
+          return refuse(ER_ACCESS_DENIED, '28000', `Access denied for user '${hello.user}'`);
+        }
+        if (plugin === 'caching_sha2_password') send(Buffer.from([0x01, 0x03])); // fast login accepted
+        if (account.mcpOnly) {
+          this.o.hooks.loginFailed?.(hello.user, ip, 'MCP only');
+          return refuse(ER_ACCESS_DENIED, '28000', `Access for '${hello.user}' can only be used through MCP`);
+        }
       }
-      // Checked against a dummy hash when the user doesn't exist, so the answer takes the same time
-      const ok = plugin === 'mysql_native_password'
-        ? checkNative(token, scramble, account?.hashNative ?? '00'.repeat(20))
-        : checkSha2(token, scramble, account?.hashSha2 ?? '00'.repeat(32));
-      if (!account || !ok) {
-        this.failed(key);
-        this.o.hooks.loginFailed?.(hello.user, ip, account ? 'wrong password' : 'unknown user');
-        await new Promise((r) => setTimeout(r, 300));
-        return refuse(ER_ACCESS_DENIED, '28000', `Access denied for user '${hello.user}'`);
-      }
-      if (plugin === 'caching_sha2_password') send(Buffer.from([0x01, 0x03])); // fast login accepted
 
       if (!account.enabled) {
         this.o.hooks.loginFailed?.(hello.user, ip, 'turned off');
@@ -413,8 +490,10 @@ export class GatewayServer {
             `The gateway could not reach the database (reference ${this.report('Could not reach the database', e)}). Try again in a moment.`);
         }
         // Whatever the client calls itself: no control characters (a zero byte is refused by the session log)
-        const named = hello.attrs.program_name ?? hello.attrs._client_name;
+        // (An internal login is named by DbBackup, not by the client)
+        const named = internal ? internal.clientProgram : hello.attrs.program_name ?? hello.attrs._client_name;
         const clientProgram = named ? named.replace(/[\u0000-\u001f\u007f]/g, '') || null : null;
+        const clientAttrs = internal ? null : clientAttributes(hello.attrs);
         let backend;
         try {
           backend = await loginBackend(target.socket, {
@@ -453,7 +532,9 @@ export class GatewayServer {
           let why = ended();
           if (!why) {
             try {
-              sessionId = await this.o.hooks.sessionStarted({ accountId: account.id, clientIp: ip, clientProgram, serverVersion: backend.serverVersion });
+              sessionId = await this.o.hooks.sessionStarted({
+                accountId: account.id, clientIp: ip, clientProgram, clientAttrs, source: internal ? 'MCP' : 'GATEWAY', serverVersion: backend.serverVersion,
+              });
             } catch (e) {
               return refuse(2013, 'HY000',
                 `The gateway could not start the session (reference ${this.report('Could not record the session', e)}). Try again in a moment.`);
@@ -701,4 +782,24 @@ export class GatewayServer {
     const thread = this.backendThread(Number(m[2]), accountId);
     return thread === null ? null : `KILL ${m[1] ?? ''}${thread}`;
   }
+}
+
+/**
+ * What a client said about itself at login (_client_name, _client_version, _os, _platform, _pid, program_name, ...),
+ * fit to store and show: no control characters (a zero byte is refused by the session log), names and values cut
+ * short, and only the first MAX_CLIENT_ATTRS. The client chooses all of it, so it is a hint, never proof
+ */
+export function clientAttributes(attrs: Record<string, string>): Record<string, string> | null {
+  const clean = (v: string, max: number) => {
+    const c = v.replace(/[\u0000-\u001f\u007f]/g, '');
+    return c.length > max ? `${c.slice(0, max)}…` : c;
+  };
+  const kept: [string, string][] = [];
+  for (const [k, v] of Object.entries(attrs)) {
+    if (kept.length >= MAX_CLIENT_ATTRS) break;
+    const name = clean(k, MAX_CLIENT_ATTR_NAME);
+    if (name) kept.push([name, clean(v, MAX_CLIENT_ATTR_VALUE)]);
+  }
+  // fromEntries makes own properties, so a name like __proto__ is just a name
+  return kept.length ? Object.fromEntries(kept) : null;
 }

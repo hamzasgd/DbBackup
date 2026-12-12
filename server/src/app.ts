@@ -27,6 +27,7 @@ import syncStateRoutes from './routes/sync-state.routes';
 import syncOperationsRoutes from './routes/sync-operations.routes';
 import adminRoutes from './routes/admin.routes';
 import { mcpRouter, keysRouter } from './routes/mcp.routes';
+import { dbAccessMcpRouter } from './routes/db-access-mcp.routes';
 import { checkHealth } from './services/health.service';
 
 const app = express();
@@ -146,6 +147,8 @@ app.use('/api/admin', adminRoutes);
 
 // MCP (AI agent) endpoint + API-key management.
 // /mcp is its own bearer-authenticated JSON-RPC surface — NOT under /api/.
+// AI access to one DB access (its own token, its own rights): /mcp/db
+app.use('/mcp/db', express.json({ limit: '1mb' }), dbAccessMcpRouter);
 app.use('/mcp', express.json({ limit: '1mb' }), mcpRouter);
 app.use('/api/mcp/keys', keysRouter);
 
