@@ -22,8 +22,6 @@ const CONCURRENCY = 5;
 const REMIND_MS = Math.max(0, Number(process.env.MONITOR_REMIND_HOURS ?? 24) || 0) * 3_600_000;
 const HISTORY_DAYS = Math.max(1, Number(process.env.MONITOR_HISTORY_DAYS ?? 30) || 30);
 const PRUNE_EVERY_MS = 3_600_000;
-/** Heartbeat checks averaged for LATENCY */
-const LATENCY_CHECKS = 3;
 
 let lastPruneAt = 0;
 
@@ -95,16 +93,15 @@ export async function checkConnection(conn: Conn, opts: { skipIfDown: boolean })
     && MONITORS[m.kind as MonitorKind].source !== 'event');
   if (!known.length) return { skipped: false, alerts: 0 };
 
-  const beats = await prisma.connectionHeartbeat.findMany({
+  const latest = await prisma.connectionHeartbeat.findFirst({
     where: { connectionId: conn.id },
     orderBy: { checkedAt: 'desc' },
-    take: 10,
-    select: { status: true, latencyMs: true },
+    select: { status: true },
   });
 
   const now = new Date();
   // Unreachable: the heartbeat already tells of it, so the monitors only go UNKNOWN, quietly
-  if (opts.skipIfDown && beats[0]?.status === 'DOWN') {
+  if (opts.skipIfDown && latest?.status === 'DOWN') {
     await prisma.monitor.updateMany({
       where: { id: { in: known.map((m) => m.id) }, level: { not: 'UNKNOWN' } },
       data: { levelSince: now },
@@ -116,7 +113,7 @@ export async function checkConnection(conn: Conn, opts: { skipIfDown: boolean })
     return { skipped: true, alerts: 0 };
   }
 
-  const readings = await collect(conn, known, beats);
+  const readings = await collect(conn, known);
   let alerts = 0;
   for (const m of known) {
     const reading = readings.get(m.kind as MonitorKind) ?? { value: null, error: 'Not read' };
@@ -126,7 +123,7 @@ export async function checkConnection(conn: Conn, opts: { skipIfDown: boolean })
 }
 
 /** Read every monitor of one connection: the database ones in one session, the rest from DbBackup's tables */
-async function collect(conn: Conn, monitors: Monitor[], beats: { status: string; latencyMs: number | null }[]): Promise<Readings> {
+async function collect(conn: Conn, monitors: Monitor[]): Promise<Readings> {
   const out: Readings = new Map();
   const kinds = monitors.map((m) => m.kind as MonitorKind);
   const dbKinds = kinds.filter((k) => MONITORS[k].source === 'db');
@@ -150,13 +147,6 @@ async function collect(conn: Conn, monitors: Monitor[], beats: { status: string;
       const error = errorText(e);
       for (const k of dbKinds) out.set(k, { value: null, error });
     }
-  }
-
-  if (kinds.includes('LATENCY')) {
-    const ups = beats.filter((b) => b.status === 'UP' && b.latencyMs !== null).slice(0, LATENCY_CHECKS);
-    out.set('LATENCY', ups.length
-      ? { value: Math.round(ups.reduce((a, b) => a + (b.latencyMs as number), 0) / ups.length), detail: { checks: ups.map((b) => b.latencyMs) } }
-      : { value: null, error: 'No successful heartbeat yet' });
   }
 
   if (kinds.includes('ACCESS_CONNECTIONS')) out.set('ACCESS_CONNECTIONS', await accessReading(conn.id));

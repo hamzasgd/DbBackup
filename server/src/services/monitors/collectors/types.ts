@@ -37,6 +37,21 @@ export function errorText(e: unknown): string {
   return msg;
 }
 
+/** The middle of `tries` timings of `fn` on an already open session, in ms: the database's answer time alone */
+export async function roundTrip(fn: () => Promise<unknown>, tries = 3): Promise<Reading> {
+  try {
+    const checks: number[] = [];
+    for (let i = 0; i < tries; i++) {
+      const started = performance.now();
+      await fn();
+      checks.push(Math.round((performance.now() - started) * 10) / 10);
+    }
+    return { value: [...checks].sort((a, b) => a - b)[checks.length >> 1], detail: { checks } };
+  } catch (e) {
+    return { value: null, error: errorText(e) };
+  }
+}
+
 export function toNum(v: unknown): number | null {
   if (v === null || v === undefined || v === '') return null;
   const n = typeof v === 'number' ? v : Number(v);

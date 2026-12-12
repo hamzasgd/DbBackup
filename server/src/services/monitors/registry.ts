@@ -120,10 +120,12 @@ export const MONITORS: Record<MonitorKind, MonitorDef> = {
   LATENCY: {
     kind: 'LATENCY',
     label: 'Response time',
-    description: 'How long the heartbeat takes to get an answer, averaged over its last three checks.',
+    description: 'How long the database takes to answer a trivial query (SELECT 1, or a ping), in ms: the middle of '
+      + 'three tries on an open connection, so connecting, logging in and any SSH tunnel are not counted. On Redis it '
+      + 'includes starting redis-cli.',
     unit: 'ms',
     engines: [...SQL, 'MONGODB', 'REDIS'],
-    source: 'app',
+    source: 'db',
     warnAt: 500,
     critAt: 2000,
     defaultOn: true,

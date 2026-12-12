@@ -19,6 +19,7 @@ describe('runMonitorChecks', () => {
     vi.mocked(collectMySQL).mockResolvedValue(new Map([
       ['CONNECTIONS', { value, detail: { connected: value, max: 100 }, ...extra }],
       ['LONG_QUERIES', { value: 0, detail: { running: 0, queries: [] } }],
+      ['LATENCY', { value: 30, detail: { checks: [31, 30, 29] } }],
     ]) as Readings);
   const monitor = (kind: string) => prisma.monitor.findUniqueOrThrow({ where: { connectionId_kind: { connectionId, kind } } });
   const beat = (status: 'UP' | 'DOWN', latencyMs: number | null = 20, ageMs = 0) =>
@@ -133,20 +134,16 @@ describe('runMonitorChecks', () => {
     vi.mocked(collectMySQL).mockRejectedValue(new Error('connect ETIMEDOUT'));
     await runMonitorChecks();
     expect((await monitor('CONNECTIONS')).lastError).toBe('connect ETIMEDOUT');
-    expect((await monitor('LATENCY')).level).toBe('OK');
+    expect((await monitor('LATENCY')).lastError).toBe('connect ETIMEDOUT'); // read in the same session now
+    expect((await monitor('GATEWAY_BLOCKED')).level).toBe('NOT_APPLICABLE'); // DbBackup's own data still read
   });
 
-  it('rates response time on the last three successful heartbeats', async () => {
-    connections(1);
+  it('rates response time on the database\'s own answer time, not the heartbeat\'s (which counts SSH and login)', async () => {
     await beat('UP', 2500, 1000);
     await beat('UP', 2500, 2000);
-    await beat('UP', 9000, 9_000_000); // older than the last three
-    await prisma.connectionHeartbeat.deleteMany({ where: { connectionId, latencyMs: 30 } });
-    await beat('UP', 1000);
+    connections(1, {});
     await runMonitorChecks();
-    const m = await monitor('LATENCY');
-    expect(m.lastValue).toBe(2000);
-    expect(m.level).toBe('CRITICAL');
+    expect(await monitor('LATENCY')).toMatchObject({ lastValue: 30, level: 'OK' });
   });
 
   it('rates the busiest database access against its limit', async () => {
