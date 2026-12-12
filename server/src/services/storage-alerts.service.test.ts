@@ -43,3 +43,43 @@ describe('runStorageChecks throttle', () => {
     expect(usersChecked()).toEqual(['st-user-c', 'st-user-c']);
   });
 });
+
+/** Unit: the 24h re-alert memory is per user too, so one user's state never mutes or resets another's */
+describe('runStorageChecks re-alerts', () => {
+  const over = { usedBytes: 95n, quotaBytes: 100n, percent: 95 };
+  const under = { usedBytes: 10n, quotaBytes: 100n, percent: 10 };
+  // Only the quota alert is under test; the local-disk check reads the real /tmp and may alert too
+  const alerted = () => notify.mock.calls
+    .filter(([, p]) => (p as { details: { Provider: string } }).details.Provider === 'Storage quota')
+    .map(([u]) => u);
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    getQuotaUsage.mockReset();
+    notify.mockClear();
+  });
+
+  it('alerts two users over quota in the same hour', async () => {
+    vi.setSystemTime(new Date('2026-03-01T00:00:00Z'));
+    getQuotaUsage.mockResolvedValue(over);
+    await runStorageChecks('st-user-d');
+    await runStorageChecks('st-user-e');
+    expect(alerted()).toEqual(['st-user-d', 'st-user-e']);
+  });
+
+  it("does not let another user's under-threshold check reset a user's 24h re-alert window", async () => {
+    vi.setSystemTime(new Date('2026-04-01T00:00:00Z'));
+    getQuotaUsage.mockImplementation(async (u: unknown) => (u === 'st-user-f' ? over : under));
+    await runStorageChecks('st-user-f');
+    await runStorageChecks('st-user-g');
+    expect(alerted()).toEqual(['st-user-f']);
+
+    vi.setSystemTime(new Date(Date.now() + 2 * HOUR));
+    await runStorageChecks('st-user-f');
+    expect(alerted()).toEqual(['st-user-f']);
+
+    vi.setSystemTime(new Date(Date.now() + 24 * HOUR));
+    await runStorageChecks('st-user-f');
+    expect(alerted()).toEqual(['st-user-f', 'st-user-f']);
+  });
+});
