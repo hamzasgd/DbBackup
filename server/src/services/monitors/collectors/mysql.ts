@@ -158,6 +158,23 @@ export function mysqlReadings(snap: MySQLSnapshot, kinds: MonitorKind[], prev: P
 
 type Conn = Awaited<ReturnType<typeof ConnectionFactory.createMySQLConnection>>['connection'];
 
+/** MySQL's "You have an error in your SQL syntax" */
+const ER_PARSE_ERROR = 1064;
+
+/**
+ * The replica status row, or null on a server that is not a replica. SHOW REPLICA STATUS is MySQL 8.0.22+ and
+ * MariaDB 10.5.1+; the older SHOW SLAVE STATUS is tried only when the server does not know the new words, since
+ * MySQL 8.4 removed it and its syntax error would hide the real reason (most often a missing REPLICATION CLIENT).
+ */
+export async function replicaStatus(run: (sql: string) => Promise<ReplicaRow[]>): Promise<ReplicaRow | null> {
+  try {
+    return (await run('SHOW REPLICA STATUS'))[0] ?? null;
+  } catch (e) {
+    if ((e as { errno?: number }).errno !== ER_PARSE_ERROR) throw e;
+    return (await run('SHOW SLAVE STATUS'))[0] ?? null;
+  }
+}
+
 async function rows<T>(c: Conn, sql: string, params: unknown[] = []): Promise<T[]> {
   const [r] = await c.query(sql, params);
   return r as T[];
@@ -223,7 +240,7 @@ export async function collectMySQL(config: ConnectionConfig, kinds: MonitorKind[
     let replica: ReplicaRow | null = null;
     if (want('REPLICATION_LAG')) {
       try {
-        replica = (await rows<ReplicaRow>(c, 'SHOW REPLICA STATUS').catch(() => rows<ReplicaRow>(c, 'SHOW SLAVE STATUS')))[0] ?? null;
+        replica = await replicaStatus((sql) => rows<ReplicaRow>(c, sql));
       } catch (e) {
         errors.REPLICATION_LAG = errorText(e);
       }
