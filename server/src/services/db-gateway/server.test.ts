@@ -11,7 +11,8 @@ import {
   CLIENT, COM, GATEWAY_CAPS, MAX_PAYLOAD, Packet, PacketSplitter, Reader, buildErr, buildGreeting, buildOk,
   encodePacket, lenencBytes, nativeToken, newScramble, passwordHashes,
 } from './protocol';
-import { BackendTarget, GatewayAccount, GatewayOptions, GatewayServer, QueryKind, QueryResult, failureKey } from './server';
+import { BackendTarget, GatewayAccount, GatewayOptions, GatewayServer, QueryKind, QueryResult, SessionInfo, clientAttributes, failureKey } from './server';
+import { McpAccessPool } from './mcp-access.service';
 
 /** A stand-in database: enough of MySQL for the gateway to log in, and a note of what it was asked */
 interface StandIn {
@@ -172,6 +173,12 @@ function answerTo(payload: Buffer): Buffer[] {
     // One column, two rows, then the end (MySQL 8 without EOF packets). A row may be 0xFB: NULL
     const column = Buffer.concat([lenencBytes(Buffer.from('def')), Buffer.alloc(5), Buffer.from([0x0c, 0x21, 0, 0, 0, 0, 0xfd, 0, 0, 0, 0, 0])]);
     return [Buffer.from([1]), column, lenencBytes(Buffer.from('a')), Buffer.from([0xfb]), Buffer.from([0xfe, 0, 0, 0x02, 0, 0, 0])];
+  }
+  if (sql === 'SELECT rows with EOF') {
+    // The same for a client without DEPRECATE_EOF (mysql2): an EOF after the columns and after the rows
+    const column = Buffer.concat([lenencBytes(Buffer.from('def')), Buffer.alloc(5), Buffer.from([0x0c, 0x21, 0, 0, 0, 0, 0xfd, 0, 0, 0, 0, 0])]);
+    const eof = Buffer.from([0xfe, 0, 0, 0x02, 0]);
+    return [Buffer.from([1]), column, eof, lenencBytes(Buffer.from('a')), Buffer.from([0xfb]), eof];
   }
   // Two statements: the first is fine, the second is refused (MySQL stops there)
   if (sql === 'SELECT 1; DROP TABLE orders') return [buildOk(0x000a), buildErr(1142, '42000', 'DROP command denied')];
@@ -392,6 +399,8 @@ async function startGateway(over: Partial<GatewayOptions> & {
   /** Wrong passwords that were actually checked (a login refused before that does not count) */
   const guesses: string[] = [];
   let sessions = 0;
+  /** What each session was started with */
+  const infos: SessionInfo[] = [];
   /** The connections opened to the database */
   const sockets: net.Socket[] = [];
   const gw = new GatewayServer({
@@ -408,7 +417,7 @@ async function startGateway(over: Partial<GatewayOptions> & {
         });
         return { socket, user: 'dbb_stand_in', password: 'backend-password', release: () => {}, ...over.target };
       },
-      sessionStarted: over.sessionStarted ?? (async () => `session-${++sessions}`),
+      sessionStarted: over.sessionStarted ?? (async (info) => { infos.push(info); return `session-${++sessions}`; }),
       query: (_s, _a, kind, sql) => {
         over.onQuery?.(sql);
         log.push({ kind, sql });
@@ -422,7 +431,7 @@ async function startGateway(over: Partial<GatewayOptions> & {
   });
   await gw.start();
   return {
-    gw, db, log, results, ended, errors, guesses, account, sockets, port: gw.port,
+    gw, db, log, results, ended, errors, guesses, account, sockets, infos, port: gw.port,
     close: async () => { await gw.stop(); await db.stop(); },
   };
 }
@@ -889,5 +898,138 @@ describe('the gateway in front of a database', () => {
     expect(h.log.slice(0, 2000).every((l) => l.kind === 'COMMAND')).toBe(true);
     expect(h.log[2000]).toEqual({ kind: 'COMMAND', sql: '(100 more commands of this kind, not logged one by one)' });
     await h.close();
+  });
+});
+
+describe('what a client says about itself', () => {
+  it('keeps every attribute, without control characters', () => {
+    expect(clientAttributes({ _client_name: 'libmysql', _os: 'Linux\u0000', program_name: 'my\nsql' }))
+      .toEqual({ _client_name: 'libmysql', _os: 'Linux', program_name: 'mysql' });
+  });
+  it('is null when nothing was sent', () => {
+    expect(clientAttributes({})).toBeNull();
+    expect(clientAttributes({ '\u0001': 'x' })).toBeNull();
+  });
+  it('cuts long names and values short, and keeps at most 32', () => {
+    const many = Object.fromEntries(Array.from({ length: 50 }, (_, i) => [`k${i}`, 'v']));
+    expect(Object.keys(clientAttributes(many)!)).toHaveLength(32);
+    const out = clientAttributes({ ['n'.repeat(100)]: 'v'.repeat(1000) })!;
+    const [[k, v]] = Object.entries(out);
+    expect(k).toHaveLength(65);
+    expect(v).toHaveLength(257);
+  });
+  it('treats __proto__ as a plain name', () => {
+    const out = clientAttributes(JSON.parse('{"__proto__":"x","a":"b"}'))!;
+    expect(Object.keys(out)).toEqual(['__proto__', 'a']);
+    expect(Object.getPrototypeOf(out)).toBe(Object.prototype);
+  });
+});
+
+describe('internal logins (the MCP endpoint)', () => {
+  const access = (rowLimit = 500) => ({ id: 'acc-1', username: 'ali', database: 'shop', rowLimit });
+  const pool = (gw: GatewayServer) => new McpAccessPool((login) => gw.connectInternal(login));
+
+  it('logs in without a password or TLS, marks the session MCP, and logs and answers what it runs', async () => {
+    const h = await startGateway({ requireTls: true });
+    const p = pool(h.gw);
+    const a = await p.run(access(), '203.0.113.9', 'SELECT rows with EOF');
+    expect(a).toEqual({ kind: 'rows', columns: [''], rows: [['a'], [null]], returned: 2, total: 2, cut: null });
+    expect(h.infos).toEqual([expect.objectContaining({ source: 'MCP', clientIp: '203.0.113.9', clientProgram: 'DbBackup MCP', clientAttrs: null })]);
+    expect(h.log).toEqual([{ kind: 'QUERY', sql: 'SELECT rows with EOF' }]);
+    // The same connection is used again
+    await p.run(access(), '203.0.113.9', 'SELECT 1');
+    expect(h.infos).toHaveLength(1);
+    expect(h.gw.activeSessions('acc-1')).toBe(1);
+    p.closeAll();
+    await until(() => h.ended.length === 1);
+    await h.close();
+  });
+
+  it('keeps to the row limit and says so', async () => {
+    const h = await startGateway();
+    const p = pool(h.gw);
+    const a = await p.run(access(1), '127.0.0.1', 'SELECT rows with EOF');
+    expect(a).toMatchObject({ kind: 'rows', rows: [['a']], returned: 1, total: 2 });
+    expect(a.kind === 'rows' && a.cut).toMatch(/first 1 of 2 rows/);
+    p.closeAll();
+    await h.close();
+  });
+
+  it('passes on what the database refused', async () => {
+    const h = await startGateway();
+    const p = pool(h.gw);
+    await expect(p.run(access(), '127.0.0.1', 'UPDATE customers SET a = 1')).rejects.toThrow(/^Error 1142: UPDATE command denied/);
+    // The connection is still usable
+    await expect(p.run(access(), '127.0.0.1', 'SELECT 1')).resolves.toMatchObject({ kind: 'ok' });
+    p.closeAll();
+    await h.close();
+  });
+
+  it('is refused like any login when the access is off, or at its connection limit', async () => {
+    const off = await startGateway({ account: { ...anAccount('acc-1'), enabled: false } });
+    await expect(pool(off.gw).run(access(), '127.0.0.1', 'SELECT 1')).rejects.toThrow(/turned off/);
+    await off.close();
+
+    const full = await startGateway({ account: anAccount('acc-1', 1) });
+    const c = await loggedIn(full.port);
+    await expect(pool(full.gw).run(access(), '127.0.0.1', 'SELECT 1')).rejects.toThrow(/open connection/);
+    c.destroy();
+    await full.close();
+  });
+
+  it('ends when the access is closed, and opens a new session on the next call', async () => {
+    const h = await startGateway();
+    const p = pool(h.gw);
+    await p.run(access(), '127.0.0.1', 'SELECT 1');
+    h.gw.closeAccount('acc-1', 'The access was turned off');
+    await until(() => p.size === 0);
+    await p.run(access(), '127.0.0.1', 'SELECT 1');
+    expect(h.infos).toHaveLength(2);
+    p.closeAll();
+    await h.close();
+  });
+
+  it('lets only internal logins in to an access that is MCP only', async () => {
+    const h = await startGateway({ account: { ...anAccount('acc-1'), mcpOnly: true } });
+    const c = await Client.connect(h.port);
+    const reply = await c.login('ali', PASSWORD);
+    expect(reply?.payload[0]).toBe(0xff);
+    expect(reply?.payload.subarray(9).toString()).toBe("Access for 'ali' can only be used through MCP");
+    c.destroy();
+    const p = pool(h.gw);
+    await expect(p.run(access(), '127.0.0.1', 'SELECT 1')).resolves.toMatchObject({ kind: 'ok' });
+    p.closeAll();
+    await h.close();
+  });
+
+  it('still refuses what the gateway refuses', async () => {
+    const h = await startGateway();
+    const p = pool(h.gw);
+    await expect(p.run(access(), '127.0.0.1', "ALTER USER CURRENT_USER() IDENTIFIED BY 'x'")).rejects.toThrow(/^Error 1227/);
+    expect(h.db.commands.some((c) => c.sql.startsWith('ALTER USER'))).toBe(false);
+    // Refused by the gateway itself, at once: the session goes on
+    await expect(p.run(access(), '127.0.0.1', 'SELECT 1')).resolves.toMatchObject({ kind: 'ok' });
+    expect(h.infos).toHaveLength(1);
+    p.closeAll();
+    await h.close();
+  });
+});
+
+describe('MCP answers', () => {
+  it('cuts long text, describes binary data and keeps the rest', async () => {
+    const { cell, MAX_CELL } = await import('./mcp-access.service');
+    expect(cell('x'.repeat(MAX_CELL + 5))).toBe(`${'x'.repeat(MAX_CELL)}… (${MAX_CELL + 5} characters, cut)`);
+    expect(cell(Buffer.alloc(10))).toBe('<binary, 10 bytes>');
+    expect(cell(null)).toBeNull();
+    expect(cell(5)).toBe(5);
+    expect(cell({ a: 1 })).toEqual({ a: 1 });
+  });
+  it('makes tokens that are not stored as they are', async () => {
+    const { generateAccessMcpKey, hashAccessMcpKey } = await import('./mcp-access.service');
+    const a = generateAccessMcpKey();
+    expect(a.raw).toMatch(/^dbbk_dba_/);
+    expect(a.hash).toBe(hashAccessMcpKey(a.raw));
+    expect(a.hash).not.toContain(a.raw);
+    expect(generateAccessMcpKey().raw).not.toBe(a.raw);
   });
 });

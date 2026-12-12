@@ -24,9 +24,9 @@ import { generateMcpKey, approveMcpAction, denyMcpAction } from '../services/mcp
  * Key management lives under /api/mcp/keys (normal JWT session auth).
  */
 
-const PROTOCOL_VERSION = '2025-06-18';
+export const PROTOCOL_VERSION = '2025-06-18';
 
-const mcpLimiter = rateLimit({
+export const mcpLimiter = rateLimit({
   windowMs: 60 * 1000,
   max: 120,
   standardHeaders: true,
@@ -34,7 +34,7 @@ const mcpLimiter = rateLimit({
   message: { jsonrpc: '2.0', id: null, error: { code: -32000, message: 'Rate limit exceeded' } },
 });
 
-interface JsonRpcRequest {
+export interface JsonRpcRequest {
   jsonrpc: '2.0';
   id?: string | number | null;
   method: string;
@@ -49,12 +49,17 @@ interface AuthedKey {
   approvalRequired?: boolean;
 }
 
-async function authenticateKey(authHeader: string | undefined): Promise<AuthedKey | null> {
+/** The token of an `Authorization: Bearer <token>` header, or null */
+export function bearerToken(authHeader: string | undefined): string | null {
   // Parsed without a regex: `\s+(.+)` backtracks polynomially on long whitespace runs
   const header = authHeader ?? '';
   const sep = header.search(/\s/);
   if (sep < 1 || header.slice(0, sep).toLowerCase() !== 'bearer') return null;
-  const bearer = header.slice(sep).trim();
+  return header.slice(sep).trim() || null;
+}
+
+async function authenticateKey(authHeader: string | undefined): Promise<AuthedKey | null> {
+  const bearer = bearerToken(authHeader);
   if (!bearer) return null;
   const key = await prisma.mcpApiKey.findUnique({
     where: { keyHash: hashMcpKey(bearer) },
@@ -65,11 +70,11 @@ async function authenticateKey(authHeader: string | undefined): Promise<AuthedKe
   return { id: key.id, name: key.name, userId: key.userId, scopes: key.scopes, approvalRequired: key.approvalRequired };
 }
 
-function rpcResult(id: JsonRpcRequest['id'], result: unknown) {
+export function rpcResult(id: JsonRpcRequest['id'], result: unknown) {
   return { jsonrpc: '2.0' as const, id, result };
 }
 
-function rpcError(id: JsonRpcRequest['id'], code: number, message: string) {
+export function rpcError(id: JsonRpcRequest['id'], code: number, message: string) {
   return { jsonrpc: '2.0' as const, id, error: { code, message } };
 }
 

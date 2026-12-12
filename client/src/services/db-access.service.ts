@@ -28,6 +28,13 @@ export interface DbAccess {
   lastUsedAt: string | null
   createdAt: string
   activeSessions: number
+  /** AI access (MCP): its own endpoint and token, for this access only */
+  mcpEnabled: boolean
+  /** Only through MCP: password logins are refused */
+  mcpOnly: boolean
+  mcpRowLimit: number
+  /** The start of the token, to recognise it */
+  mcpKeyPrefix: string | null
 }
 
 /** What to put in DBeaver, DbGate or the mysql client */
@@ -50,6 +57,10 @@ export interface AccessSession {
   id: string
   clientIp: string
   clientProgram: string | null
+  /** What the client said about itself at login (_client_name, _os, _pid, ...). Self-reported; null if none was sent */
+  clientAttrs: Record<string, string> | null
+  /** GATEWAY: logged in with the password. MCP: through DbBackup's MCP endpoint (an AI agent) */
+  source: 'GATEWAY' | 'MCP'
   serverVersion: string | null
   startedAt: string
   endedAt: string | null
@@ -92,6 +103,8 @@ export const dbAccessApi = {
     api.post<{ success: boolean; data: { access: DbAccess; settings: ClientSettings } }>('/db-access', data),
   update: (id: string, data: Partial<Omit<AccessInput, 'connectionId' | 'username' | 'database'>> & { enabled?: boolean }) =>
     api.patch<{ success: boolean; data: { access: DbAccess; warning?: string | null } }>(`/db-access/${id}`, data),
+  setMcp: (id: string, data: { enabled?: boolean; mcpOnly?: boolean; rowLimit?: number; regenerate?: boolean }) =>
+    api.post<{ success: boolean; data: { access: DbAccess; token: string | null } }>(`/db-access/${id}/mcp`, data),
   resetPassword: (id: string) => api.post<{ success: boolean; data: { settings: ClientSettings } }>(`/db-access/${id}/password`),
   remove: (id: string, force = false) =>
     api.delete<{ success: boolean; data: { warning: string | null } }>(`/db-access/${id}`, { params: force ? { force: 'true' } : {} }),

@@ -31,6 +31,7 @@ const ACTION_GROUPS: Record<string, { label: string; color: string }> = {
   RETENTION_SWEEP: { label: 'Retention', color: 'bg-amber-100 text-amber-700' },
   MCP_CALL: { label: 'MCP tool call', color: 'bg-violet-100 text-violet-700' },
   MCP_KEY_CREATE: { label: 'MCP key created', color: 'bg-violet-100 text-violet-700' },
+  MCP_DB_CALL: { label: 'AI query (DB access)', color: 'bg-violet-100 text-violet-700' },
   MCP_KEY_REVOKE: { label: 'MCP key revoked', color: 'bg-red-100 text-red-700' },
   MCP_KEY_ROTATE: { label: 'MCP key rotated', color: 'bg-blue-100 text-blue-700' },
   MCP_APPROVE: { label: 'MCP approved', color: 'bg-green-100 text-green-700' },

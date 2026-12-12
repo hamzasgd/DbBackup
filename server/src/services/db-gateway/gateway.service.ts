@@ -10,7 +10,9 @@ import { nodeTlsOptions } from '../engines/tls';
 import type { ConnectionConfig } from '../engines/base.engine';
 import { SSHTunnel } from '../ssh.service';
 import { sanitizeForLog } from '../../utils/sanitize';
-import { AccessUnavailable, DEFAULT_ADVERTISED_VERSION, BackendTarget, GatewayAccount, GatewayServer, QueryKind, QueryResult } from './server';
+import { AccessUnavailable, DEFAULT_ADVERTISED_VERSION, BackendTarget, GatewayAccount, GatewayServer, InternalLogin, QueryKind, QueryResult } from './server';
+import type { Duplex } from 'stream';
+import { McpAccessPool } from './mcp-access.service';
 import { logText } from './protocol';
 import type { Prisma } from '@prisma/client';
 import { BackendState, onlyReads, setBackendState, wantedBackendState, WRITE_PRIVILEGES } from './provision';
@@ -279,11 +281,11 @@ let timers: NodeJS.Timeout[] = [];
 
 function toAccount(a: {
   id: string; username: string; hashNative: string; hashSha2: string; enabled: boolean; expiresAt: Date | null;
-  maxConnections: number; database: string;
+  maxConnections: number; database: string; mcpOnly: boolean;
 }): GatewayAccount {
   return {
     id: a.id, username: a.username, hashNative: a.hashNative, hashSha2: a.hashSha2, enabled: a.enabled,
-    expiresAt: a.expiresAt, maxConnections: a.maxConnections, database: a.database,
+    expiresAt: a.expiresAt, maxConnections: a.maxConnections, database: a.database, mcpOnly: a.mcpOnly,
   };
 }
 
@@ -376,7 +378,8 @@ export async function startDbGateway(): Promise<void> {
       openBackend,
       sessionStarted: async (info) => {
         const s = await prisma.dbAccessSession.create({
-          data: { accessId: info.accountId, clientIp: info.clientIp, clientProgram: info.clientProgram?.slice(0, 200), serverVersion: info.serverVersion },
+          data: { accessId: info.accountId, clientIp: info.clientIp, clientProgram: info.clientProgram?.slice(0, 200),
+            clientAttrs: info.clientAttrs ?? undefined, source: info.source, serverVersion: info.serverVersion },
         });
         await prisma.dbAccess.update({ where: { id: info.accountId }, data: { lastUsedAt: new Date() } }).catch(() => {});
         return s.id;
@@ -616,6 +619,17 @@ export async function closeUserAccessSessions(userId: string, reason: string): P
   for (const a of accesses) closeAccessSessions(a.id, reason);
   await syncBackendUsers({ userId });
 }
+
+/**
+ * A connection into the gateway from inside DbBackup (the MCP endpoint), for a MySQL client to log in over as
+ * the access with this login name. Null while the gateway is not running
+ */
+export function connectInternal(login: InternalLogin): Duplex | null {
+  return gateway?.connectInternal(login) ?? null;
+}
+
+/** The MCP endpoint's connections into the gateway, one per access */
+export const mcpAccessPool = new McpAccessPool((login) => connectInternal(login));
 
 export function closeGatewaySession(sessionId: string, reason: string): boolean {
   return gateway?.closeSession(sessionId, reason) ?? false;

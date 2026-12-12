@@ -808,6 +808,17 @@ model DbAccess {
   backendState    String?
   /// Its scheduled events DbBackup turned off with it, to turn on again with it (JSON [schema, name])
   pausedEvents    String[]          @default([])
+  /// AI access: an MCP endpoint (POST /mcp/db) whose token works for this access only. Its queries go through the
+  /// gateway like any other client's, and its sessions are marked source MCP
+  mcpEnabled      Boolean           @default(false)
+  /// SHA-256 of the token (dbbk_dba_...), which is shown once
+  mcpKeyHash      String?           @unique
+  /// The token's start, so its owner can recognise it
+  mcpKeyPrefix    String?
+  /// Only through MCP: logins to the gateway with the password are refused
+  mcpOnly         Boolean           @default(false)
+  /// The most rows one MCP query returns
+  mcpRowLimit     Int               @default(500)
   lastUsedAt      DateTime?
   createdAt       DateTime          @default(now())
   updatedAt       DateTime          @updatedAt
@@ -824,6 +835,12 @@ model DbAccessSession {
   clientIp      String
   /// What the client said it is (DBeaver, DbGate, mysql, ...)
   clientProgram String?
+  /// Everything the client sent about itself at login (MySQL connection attributes: _client_name, _client_version,
+  /// _os, _platform, _pid, program_name, ...), as { name: value }. Self-reported, so not proof. Null: none sent,
+  /// or the session is older than this column
+  clientAttrs   Json?
+  /// How it came in: GATEWAY (a client logged in with the password) or MCP (DbBackup's MCP endpoint, for an AI)
+  source        String          @default("GATEWAY")
   serverVersion String?
   startedAt     DateTime        @default(now())
   endedAt       DateTime?
