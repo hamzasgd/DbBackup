@@ -73,7 +73,10 @@ describe.skipIf(!MARIADB)('MCP access through the gateway', () => {
     const a = await pool.run(access(), '198.51.100.7', 'SELECT * FROM orders ORDER BY id');
     if (a.kind !== 'rows') throw new Error('expected rows');
     expect(a.columns).toEqual(['id', 'total', 'doc', 'note', 'raw', 'at']);
-    expect(a.rows[0]).toEqual([1, '10.50', { a: 1 }, 'first', '<binary, 2 bytes>', '2026-12-01 10:00:00']);
+    const [id, total, doc, ...rest] = a.rows[0];
+    expect([id, total, ...rest]).toEqual([1, '10.50', 'first', '<binary, 2 bytes>', '2026-12-01 10:00:00']);
+    // MySQL sends a JSON column as JSON (an object here); on MariaDB JSON is LONGTEXT, so it comes as its text
+    expect(typeof doc === 'string' ? JSON.parse(doc) : doc).toEqual({ a: 1 });
     expect(a.rows[1][1]).toBe('99999999.99');
     expect(String(a.rows[1][3])).toMatch(/^x{2000}… \(5000 characters, cut\)$/);
     expect(a.cut).toBeNull();
