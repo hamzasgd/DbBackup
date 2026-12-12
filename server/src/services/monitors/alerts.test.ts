@@ -3,7 +3,7 @@ import { describe, it, expect, vi } from 'vitest';
 vi.mock('../../config/database', () => ({ prisma: {} }));
 vi.mock('../notification.service', () => ({ notify: vi.fn() }));
 
-import { alertPayload, backupSizeReading, formatValue, thresholds, withDiskEstimate } from './monitor.service';
+import { alertPayload, backupDurationReading, backupSizeReading, formatValue, thresholds, withDiskEstimate } from './monitor.service';
 import { levelFor } from './evaluate';
 import { describeValue, kindsFor } from './registry';
 import { reduceSamples } from '../../routes/monitor.routes';
@@ -13,20 +13,24 @@ describe('registry', () => {
     expect(kindsFor('MYSQL')).toEqual([
       'CONNECTIONS', 'LONG_QUERIES', 'LOCK_WAITS', 'DEADLOCKS', 'SLOW_QUERIES', 'LATENCY', 'CACHE_MISS', 'REPLICATION_LAG',
       'DB_SIZE_GROWTH', 'OPEN_FILES', 'ACCESS_CONNECTIONS', 'GATEWAY_FAILED_LOGINS', 'GATEWAY_BLOCKED', 'MCP_ACTIVITY',
-      'ACCESS_EXPIRY', 'BACKUP_SIZE_CHANGE',
+      'ACCESS_EXPIRY', 'BACKUP_SIZE_CHANGE', 'BACKUP_DURATION',
     ]);
     expect(kindsFor('POSTGRESQL')).toEqual([
       'CONNECTIONS', 'LONG_QUERIES', 'LOCK_WAITS', 'DEADLOCKS', 'PG_IDLE_IN_TX', 'LATENCY', 'CACHE_MISS', 'REPLICATION_LAG',
-      'DB_SIZE_GROWTH', 'PG_WRAPAROUND', 'BACKUP_SIZE_CHANGE',
+      'DB_SIZE_GROWTH', 'PG_WRAPAROUND', 'PG_DEAD_TUPLES', 'BACKUP_SIZE_CHANGE', 'BACKUP_DURATION',
     ]);
-    expect(kindsFor('REDIS')).toEqual(['CONNECTIONS', 'LATENCY', 'REDIS_MEMORY', 'BACKUP_SIZE_CHANGE']);
-    expect(kindsFor('MONGODB')).toEqual(['LATENCY', 'BACKUP_SIZE_CHANGE']);
+    expect(kindsFor('REDIS')).toEqual(['CONNECTIONS', 'LATENCY', 'REDIS_MEMORY', 'BACKUP_SIZE_CHANGE', 'BACKUP_DURATION']);
+    expect(kindsFor('MONGODB')).toEqual(['CONNECTIONS', 'LATENCY', 'MONGO_CACHE', 'BACKUP_SIZE_CHANGE', 'BACKUP_DURATION']);
   });
   it('says a value in words', () => {
     expect(describeValue('CONNECTIONS', 94, { connected: 142, max: 151 })).toBe('142 of 151 connections (94%)');
     expect(describeValue('LONG_QUERIES', 0, {})).toBe('no statement running');
     expect(describeValue('ACCESS_CONNECTIONS', 100, { accesses: [{ name: 'Ali', open: 5, max: 5 }] })).toBe('"Ali" uses 5 of 5 connections (100%)');
     expect(describeValue('LATENCY', null)).toBe('no reading');
+    expect(describeValue('PG_DEAD_TUPLES', 34.5, { tables: [{ table: 'public.orders' }] })).toBe('34.5% dead rows in public.orders');
+    expect(describeValue('MONGO_CACHE', 96, { dirtyPercent: 22 })).toBe('cache 96% full, 22% not yet written');
+    expect(describeValue('BACKUP_DURATION', 250, { seconds: 4200, usualSeconds: 1200 })).toBe('backup took 250% longer than usual (1 h 10 min, usually 20 min 0 s)');
+    expect(describeValue('BACKUP_DURATION', -40, { seconds: 72, usualSeconds: 120 })).toBe('backup 40% faster than usual (1 min 12 s, usually 2 min 0 s)');
   });
 });
 
@@ -149,5 +153,23 @@ describe('security monitors in words', () => {
     expect(alertPayload('WARNING', 'Shop', 'ACCESS_EXPIRY', { value: 2.5, detail: { accesses: [{ name: 'Ali', days: 2.5 }] } }, { warnAt: 3, critAt: 1 }, new Date()).title)
       .toBe('⚠️ "Ali" expires in 2.5 days on Shop');
     expect(formatValue(1, 'days')).toBe('1 day');
+  });
+});
+
+describe('backupDurationReading', () => {
+  const b = { id: 'b9', fileName: 'shop_9.sql.gz' };
+  it('waits for three earlier backups', () => {
+    expect(backupDurationReading(600, [300, 310], b)).toMatchObject({ value: null, error: expect.stringMatching(/3 earlier backups.*\(2 so far\)/) });
+  });
+  it('is how much longer than the middle of the earlier ones', () => {
+    const r = backupDurationReading(1200, [300, 2000, 310, 290, 305], b);
+    expect(r).toMatchObject({ value: 293.4, detail: { seconds: 1200, usualSeconds: 305, compared: 5 } });
+    expect(r.ceiling).toBeUndefined();
+    expect(backupDurationReading(150, [300, 310, 290, 305], b).value).toBe(-50.5); // middle of four: (300 + 305) / 2, rounded to 303 s
+  });
+  it('is OK whatever the share when it took less than two minutes longer', () => {
+    const r = backupDurationReading(40, [10, 10, 12], b);
+    expect(r.value).toBe(300);
+    expect(r.ceiling).toBe('OK');
   });
 });

@@ -8,6 +8,8 @@ export interface Reading {
   detail?: Record<string, unknown>;
   /** The lowest level this reading may be rated, whatever the value (e.g. connections were refused) */
   floor?: Rated;
+  /** The highest level this reading may be rated, whatever the value (e.g. a backup only seconds longer than usual) */
+  ceiling?: Rated;
   /** The database refused or failed: the monitor goes UNKNOWN with this message */
   error?: string;
   /** Does not apply to this server (e.g. not a replica): the monitor goes NOT_APPLICABLE */
@@ -30,7 +32,8 @@ const DENIED = new Set([1044, 1142, 1227, 1045]);
 export function errorText(e: unknown): string {
   const err = e as { errno?: number; code?: string; message?: string };
   const msg = (err?.message ?? String(e)).slice(0, 300);
-  if ((err?.errno && DENIED.has(err.errno)) || err?.code === '42501') return `Permission denied: ${msg}`;
+  const mongoDenied = (e as { codeName?: string })?.codeName === 'Unauthorized';
+  if ((err?.errno && DENIED.has(err.errno)) || err?.code === '42501' || mongoDenied) return `Permission denied: ${msg}`;
   return msg;
 }
 

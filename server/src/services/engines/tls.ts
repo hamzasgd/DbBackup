@@ -211,6 +211,23 @@ export function mongoCliTlsArgs(config: ConnectionConfig, files: TlsFiles): stri
 }
 
 /**
+ * TLS options for the MongoDB driver, verified as mongodump verifies them: against the given CA, or the system's
+ * when there is none. The name is checked against the real host (not 127.0.0.1 of an SSH tunnel, nor the address
+ * the destination policy pinned it to).
+ */
+export function mongoDriverTlsOptions(config: ConnectionConfig): Record<string, unknown> | undefined {
+  if (!config.sslEnabled) return undefined;
+  const host = tlsHost(config);
+  return {
+    tls: true,
+    ...(config.sslCa ? { ca: config.sslCa } : {}),
+    ...(config.sslCert && config.sslKey ? { cert: config.sslCert, key: config.sslKey } : {}),
+    ...(net.isIP(host) ? {} : { servername: host }),
+    checkServerIdentity: (_hostname: string, cert: tls.PeerCertificate) => tls.checkServerIdentity(host, cert),
+  };
+}
+
+/**
  * A TLS connection made by Node, for a CLI tool that cannot verify the server
  * fully: redis-cli checks the certificate chain but not the host name (a
  * certificate from the same CA issued for another host is accepted). The tool

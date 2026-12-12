@@ -12,7 +12,7 @@ export type MonitorKind =
   | 'CONNECTIONS' | 'LONG_QUERIES' | 'LOCK_WAITS' | 'DEADLOCKS' | 'SLOW_QUERIES' | 'PG_IDLE_IN_TX' | 'LATENCY'
   | 'CACHE_MISS' | 'REPLICATION_LAG' | 'DB_SIZE_GROWTH' | 'OPEN_FILES' | 'PG_WRAPAROUND' | 'REDIS_MEMORY'
   | 'ACCESS_CONNECTIONS' | 'GATEWAY_FAILED_LOGINS' | 'GATEWAY_BLOCKED' | 'MCP_ACTIVITY' | 'ACCESS_EXPIRY'
-  | 'BACKUP_SIZE_CHANGE';
+  | 'BACKUP_SIZE_CHANGE' | 'PG_DEAD_TUPLES' | 'MONGO_CACHE' | 'BACKUP_DURATION';
 export type Level = 'OK' | 'WARNING' | 'CRITICAL' | 'UNKNOWN' | 'NOT_APPLICABLE';
 export type Unit = '%' | 's' | 'ms' | 'count' | 'days';
 
@@ -38,20 +38,23 @@ export interface MonitorDef {
 const SQL: DatabaseType[] = ['MYSQL', 'MARIADB', 'POSTGRESQL'];
 const MYSQL_LIKE: DatabaseType[] = ['MYSQL', 'MARIADB'];
 const PG: DatabaseType[] = ['POSTGRESQL'];
+/** Engines DbBackup takes backups of */
+const BACKED_UP: DatabaseType[] = [...SQL, 'MONGODB', 'REDIS'];
 
 export const MONITORS: Record<MonitorKind, MonitorDef> = {
   CONNECTIONS: {
     kind: 'CONNECTIONS',
     label: 'Connections in use',
-    description: 'Open connections as a share of the most the server allows (max_connections / maxclients). '
-      + 'When it is full, new connections are refused.',
+    description: 'Open connections as a share of the most the server allows (max_connections / maxclients; on '
+      + 'MongoDB, open plus still available). When it is full, new connections are refused.',
     unit: '%',
-    engines: [...SQL, 'REDIS'],
+    engines: [...SQL, 'REDIS', 'MONGODB'],
     source: 'db',
     warnAt: 80,
     critAt: 95,
     defaultOn: true,
-    privilegeHint: 'To see who holds the connections, the database user needs PROCESS (MySQL/MariaDB)',
+    privilegeHint: 'To see who holds the connections, the database user needs PROCESS (MySQL/MariaDB); '
+      + 'on MongoDB, reading the server status needs the clusterMonitor role',
   },
   LONG_QUERIES: {
     kind: 'LONG_QUERIES',
@@ -185,6 +188,19 @@ export const MONITORS: Record<MonitorKind, MonitorDef> = {
     critAt: 75,
     defaultOn: true,
   },
+  PG_DEAD_TUPLES: {
+    kind: 'PG_DEAD_TUPLES',
+    label: 'Dead rows',
+    description: 'The share of dead rows (left by UPDATE and DELETE, not yet vacuumed) in the worst table of this '
+      + 'database with at least 10,000 rows. A high share means autovacuum is falling behind: the table grows and '
+      + 'reads slow down.',
+    unit: '%',
+    engines: PG,
+    source: 'db',
+    warnAt: 20,
+    critAt: 50,
+    defaultOn: true,
+  },
   REDIS_MEMORY: {
     kind: 'REDIS_MEMORY',
     label: 'Memory used',
@@ -196,6 +212,19 @@ export const MONITORS: Record<MonitorKind, MonitorDef> = {
     warnAt: 80,
     critAt: 95,
     defaultOn: true,
+  },
+  MONGO_CACHE: {
+    kind: 'MONGO_CACHE',
+    label: 'Cache in use',
+    description: 'Data in the WiredTiger cache as a share of its size. Past about 95%, queries have to wait while '
+      + 'MongoDB makes room; changed data not yet written (dirty) above 20% of the cache is a warning too.',
+    unit: '%',
+    engines: ['MONGODB'],
+    source: 'db',
+    warnAt: 90,
+    critAt: 95,
+    defaultOn: true,
+    privilegeHint: 'Reading the server status needs the clusterMonitor role',
   },
   ACCESS_CONNECTIONS: {
     kind: 'ACCESS_CONNECTIONS',
@@ -264,11 +293,25 @@ export const MONITORS: Record<MonitorKind, MonitorDef> = {
     description: 'Checked when a backup completes: how much smaller it is than the connection\'s last completed '
       + 'backup in the same format, in %. Much smaller often means missing data; twice the size or more is a warning too.',
     unit: '%',
-    engines: [...SQL, 'MONGODB', 'REDIS'],
+    engines: BACKED_UP,
     source: 'event',
     immediate: true,
     warnAt: 25,
     critAt: 50,
+    defaultOn: true,
+  },
+  BACKUP_DURATION: {
+    kind: 'BACKUP_DURATION',
+    label: 'Backup duration',
+    description: 'Checked when a backup completes: how much longer it took than usual (the middle of the last 5 '
+      + 'backups in the same format), in %. Rated once there are 3 earlier backups; a backup that took less than '
+      + '2 minutes longer than usual is always OK.',
+    unit: '%',
+    engines: BACKED_UP,
+    source: 'event',
+    immediate: true,
+    warnAt: 100,
+    critAt: 300,
     defaultOn: true,
   },
 };
@@ -287,6 +330,8 @@ export function kindsFor(type: DatabaseType): MonitorKind[] {
 const round1 = (v: number): number => Math.round(v * 10) / 10;
 const mb = (b: number): string => (b >= 1024 ** 3 ? `${round1(b / 1024 ** 3)} GB`
   : b >= 1024 ** 2 ? `${round1(b / 1024 ** 2)} MB` : b >= 1024 ? `${round1(b / 1024)} KB` : `${b} B`);
+const duration = (s: number): string => (s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min`
+  : s >= 60 ? `${Math.floor(s / 60)} min ${Math.round(s % 60)} s` : `${Math.round(s)} s`);
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 
 /** The value in words, for alerts: "142 of 151 connections (94%)" */
@@ -323,6 +368,20 @@ export function describeValue(kind: MonitorKind, value: number | null, detail?: 
       return `${num(d.open) ?? '?'} of ${num(d.max) ?? '?'} files open (${Math.round(value)}%)`;
     case 'PG_WRAPAROUND':
       return `oldest transaction ID at ${round1(value)}% of the limit${d.database ? ` (${String(d.database)})` : ''}`;
+    case 'PG_DEAD_TUPLES': {
+      const top = Array.isArray(d.tables) ? (d.tables[0] as { table?: string } | undefined) : undefined;
+      return `${round1(value)}% dead rows${top?.table ? ` in ${top.table}` : ''}`;
+    }
+    case 'MONGO_CACHE': {
+      const dirty = num(d.dirtyPercent);
+      return `cache ${Math.round(value)}% full${dirty !== null && dirty >= 1 ? `, ${Math.round(dirty)}% not yet written` : ''}`;
+    }
+    case 'BACKUP_DURATION': {
+      const took = num(d.seconds);
+      const usual = num(d.usualSeconds);
+      const times = took !== null && usual !== null ? ` (${duration(took)}, usually ${duration(usual)})` : '';
+      return value >= 0 ? `backup took ${Math.round(value)}% longer than usual${times}` : `backup ${Math.round(-value)}% faster than usual${times}`;
+    }
     case 'REDIS_MEMORY':
       return `${Math.round(value)}% of maxmemory${num(d.evicted) ? `, ${num(d.evicted)} keys evicted` : ''}`;
     case 'GATEWAY_FAILED_LOGINS':

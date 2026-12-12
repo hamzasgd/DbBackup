@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { mysqlReadings, replicaStatus, type MySQLSnapshot, type ProcessRow } from './mysql';
 import { postgresReadings } from './postgres';
+import { mongoReadings } from './mongo';
 import { redisReadings } from './redis';
 import { errorText } from './types';
 import { parseRedisInfo } from '../../engines/nosql.engine';
@@ -277,5 +278,49 @@ describe('replicaStatus', () => {
     const e = await replicaStatus(s.run).catch((x: unknown) => x);
     expect(errorText(e)).toMatch(/^Permission denied: .*REPLICATION CLIENT/);
     expect(s.asked).toEqual(['SHOW REPLICA STATUS']);
+  });
+});
+
+describe('mongoReadings', () => {
+  const status = {
+    connections: { current: 41, available: 59, active: 3 },
+    wiredTiger: { cache: { 'bytes currently in the cache': 900, 'maximum bytes configured': 1000, 'tracked dirty bytes in the cache': 50 } },
+  };
+  it('counts connections, less its own, against open plus available', () => {
+    expect(mongoReadings(status, ['CONNECTIONS']).get('CONNECTIONS')).toEqual({ value: 40, detail: { connected: 40, max: 100, active: 3 } });
+    expect(mongoReadings({}, ['CONNECTIONS']).get('CONNECTIONS')!.error).toMatch(/did not report/);
+  });
+  it('rates the cache fill, with too much unwritten data a warning', () => {
+    const r = mongoReadings(status, ['MONGO_CACHE']).get('MONGO_CACHE')!;
+    expect(r).toMatchObject({ value: 90, detail: { used: 900, max: 1000, dirty: 50, dirtyPercent: 5 } });
+    expect(r.floor).toBeUndefined();
+    const dirty = { ...status, wiredTiger: { cache: { ...status.wiredTiger.cache, 'tracked dirty bytes in the cache': 250 } } };
+    expect(mongoReadings(dirty, ['MONGO_CACHE']).get('MONGO_CACHE')!.floor).toBe('WARNING');
+  });
+  it('does not apply without WiredTiger', () => {
+    expect(mongoReadings({ connections: status.connections }, ['MONGO_CACHE']).get('MONGO_CACHE')!.notApplicable).toBe(true);
+  });
+  it('marks a missing role', () => {
+    expect(errorText(Object.assign(new Error('not authorized on admin to execute command { serverStatus: 1 }'), { code: 13, codeName: 'Unauthorized' })))
+      .toMatch(/^Permission denied: not authorized/);
+  });
+});
+
+describe('postgresReadings (dead rows)', () => {
+  const base = { maxConnections: 100, reserved: 3, sessions: [], active: [] };
+  it('rates the table with the largest share of dead rows', () => {
+    const r = postgresReadings({
+      ...base,
+      deadTuples: [
+        { schema: 'public', table: 'logs', live: 90_000, dead: 10_000, lastVacuum: null },
+        { schema: 'public', table: 'orders', live: 30_000, dead: 20_000, lastVacuum: '2026-12-12T10:00:00Z' },
+      ],
+    }, ['PG_DEAD_TUPLES']).get('PG_DEAD_TUPLES')!;
+    expect(r.value).toBe(40);
+    expect((r.detail!.tables as { table: string }[]).map((t) => t.table)).toEqual(['public.orders', 'public.logs']);
+  });
+  it('is 0 without a table big enough, and keeps an error to itself', () => {
+    expect(postgresReadings({ ...base, deadTuples: [] }, ['PG_DEAD_TUPLES']).get('PG_DEAD_TUPLES')).toEqual({ value: 0, detail: { tables: [] } });
+    expect(postgresReadings({ ...base, deadTuples: null, errors: { PG_DEAD_TUPLES: 'boom' } }, ['PG_DEAD_TUPLES']).get('PG_DEAD_TUPLES')!.error).toBe('boom');
   });
 });

@@ -66,7 +66,7 @@ describe('/api/monitors', () => {
     expect(data.monitors.map((m) => m.kind)).toEqual([
       'CONNECTIONS', 'LONG_QUERIES', 'LOCK_WAITS', 'DEADLOCKS', 'SLOW_QUERIES', 'LATENCY', 'CACHE_MISS', 'REPLICATION_LAG',
       'DB_SIZE_GROWTH', 'OPEN_FILES', 'ACCESS_CONNECTIONS', 'GATEWAY_FAILED_LOGINS', 'GATEWAY_BLOCKED', 'MCP_ACTIVITY',
-      'ACCESS_EXPIRY', 'BACKUP_SIZE_CHANGE',
+      'ACCESS_EXPIRY', 'BACKUP_SIZE_CHANGE', 'BACKUP_DURATION',
     ]);
     expect(data.monitors[0]).toMatchObject({ warnAt: 80, level: 'UNKNOWN' });
     expect((await req(other, 'GET', `/connection/${connectionId}`)).status).toBe(404);
