@@ -41,3 +41,47 @@ export function toNum(v: unknown): number | null {
 }
 
 export const pct = (used: number, max: number): number => (max > 0 ? Math.round((used / max) * 1000) / 10 : 0);
+
+const HOUR = 3_600_000;
+export interface SizePoint { at: number; bytes: number }
+
+/**
+ * Growth over the last 24 hours, from size points kept in the monitor's detail (one an hour, 26 hours back). Until
+ * a point 24 hours old exists there is nothing to rate.
+ */
+export function sizeGrowth(bytes: number, prev: Record<string, unknown> | null | undefined, now: number): Reading {
+  const old = Array.isArray(prev?.points) ? (prev!.points as SizePoint[]) : [];
+  const points = old.filter((p) => typeof p.at === 'number' && typeof p.bytes === 'number' && now - p.at <= 26 * HOUR && p.at <= now);
+  const last = points[points.length - 1];
+  if (!last || now - last.at >= HOUR) points.push({ at: now, bytes });
+  const base = [...points].reverse().find((p) => now - p.at >= 24 * HOUR);
+  if (!base) {
+    const since = points[0].at;
+    return {
+      value: null,
+      error: `Measuring: growth is rated once there are 24 hours of readings (${Math.floor((now - since) / HOUR)} h so far)`,
+      detail: { sizeBytes: bytes, points },
+    };
+  }
+  const days = (now - base.at) / (24 * HOUR);
+  const bytesPerDay = (bytes - base.bytes) / days;
+  return {
+    value: base.bytes > 0 ? Math.round(((bytes - base.bytes) / base.bytes) * 1000) / 10 : 0,
+    detail: { sizeBytes: bytes, sizeBefore: base.bytes, since: new Date(base.at).toISOString(), bytesPerDay: Math.round(bytesPerDay), points },
+  };
+}
+
+/**
+ * Share of reads that went to disk since the last check, from two cumulative counters. Too few reads to judge
+ * reads as 0; no previous reading yet is nothing to rate.
+ */
+export function missRate(reads: number, requests: number, prev: Record<string, unknown> | null | undefined): Reading {
+  const pr = toNum(prev?.readsTotal);
+  const pq = toNum(prev?.requestsTotal);
+  const detail = { readsTotal: reads, requestsTotal: requests };
+  if (pr === null || pq === null) return { value: null, error: 'Measuring: rated from the next check', detail };
+  const dReads = Math.max(0, reads < pr ? reads : reads - pr);
+  const dReq = Math.max(0, requests < pq ? requests : requests - pq);
+  const value = dReq < 1000 ? 0 : Math.min(100, Math.round((dReads / dReq) * 1000) / 10);
+  return { value, detail: { ...detail, reads: dReads, requests: dReq } };
+}

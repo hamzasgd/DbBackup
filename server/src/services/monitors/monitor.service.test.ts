@@ -38,15 +38,17 @@ describe('runMonitorChecks', () => {
   it('sets up the monitors that fit the engine, and rates each', async () => {
     connections(10);
     await runMonitorChecks();
-    const rows = await prisma.monitor.findMany({ where: { connectionId }, orderBy: { kind: 'asc' } });
+    const rows = await prisma.monitor.findMany({ where: { connectionId, kind: { in: ['ACCESS_CONNECTIONS', 'CONNECTIONS', 'LATENCY', 'LONG_QUERIES', 'OPEN_FILES'] } }, orderBy: { kind: 'asc' } });
     expect(rows.map((m) => [m.kind, m.level])).toEqual([
       ['ACCESS_CONNECTIONS', 'NOT_APPLICABLE'],
       ['CONNECTIONS', 'OK'],
       ['LATENCY', 'OK'],
       ['LONG_QUERIES', 'OK'],
+      ['OPEN_FILES', 'UNKNOWN'], // the mocked read did not return it
     ]);
+    expect(await prisma.monitor.count({ where: { connectionId } })).toBe(11);
     expect((await monitor('LATENCY')).lastValue).toBe(30);
-    expect(await prisma.monitorSample.count({ where: { monitor: { connectionId } } })).toBe(3); // not the one that does not apply
+    expect(await prisma.monitorSample.count({ where: { monitor: { connectionId } } })).toBe(10); // not the one that does not apply
     expect(notify).not.toHaveBeenCalled();
   });
 
@@ -176,6 +178,32 @@ describe('runMonitorChecks', () => {
 
     const other = (await prisma.user.create({ data: { email: `o-${Date.now()}@example.com`, name: 'O', passwordHash: 'h' } })).id;
     expect(await checkConnectionNow(other, connectionId)).toBeNull();
-    expect(await checkConnectionNow(userId, connectionId)).toHaveLength(4);
+    expect(await checkConnectionNow(userId, connectionId)).toHaveLength(11);
+  });
+
+  it('database growth with a disk size set: days left, and a warning under 30 of them', async () => {
+    const GB = 1024 ** 3;
+    connections(1);
+    await runMonitorChecks(); // creates the monitors
+    const m = await monitor('DB_SIZE_GROWTH');
+    const H = 3_600_000;
+    const now = Date.now();
+    await prisma.monitor.update({
+      where: { id: m.id },
+      data: { options: { diskBytes: 100 * GB }, lastDetail: { points: [{ at: now - 25 * H, bytes: 70 * GB }] } },
+    });
+    vi.mocked(collectMySQL).mockResolvedValue(new Map([
+      ['CONNECTIONS', { value: 1, detail: { connected: 1, max: 100 } }],
+      ['DB_SIZE_GROWTH', (await import('./collectors/types')).sizeGrowth(75 * GB, { points: [{ at: now - 25 * H, bytes: 70 * GB }] }, now)],
+    ]) as Readings);
+    await runMonitorChecks();
+    const after = await monitor('DB_SIZE_GROWTH');
+    const d = after.lastDetail as { daysLeft: number; sizeBytes: number };
+    expect(d.sizeBytes).toBe(75 * GB);
+    expect(d.daysLeft).toBeGreaterThan(5);
+    expect(d.daysLeft).toBeLessThan(6);
+    expect(after.level).toBe('CRITICAL'); // under 7 days
+    expect(sent()).toContain('MONITOR_CRITICAL');
+    expect(vi.mocked(notify).mock.calls.at(-1)![1].details!['Full in']).toMatch(/about 5 days/);
   });
 });

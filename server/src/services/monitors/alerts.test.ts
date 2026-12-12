@@ -3,15 +3,21 @@ import { describe, it, expect, vi } from 'vitest';
 vi.mock('../../config/database', () => ({ prisma: {} }));
 vi.mock('../notification.service', () => ({ notify: vi.fn() }));
 
-import { alertPayload, formatValue, thresholds } from './monitor.service';
+import { alertPayload, formatValue, thresholds, withDiskEstimate } from './monitor.service';
 import { describeValue, kindsFor } from './registry';
 import { reduceSamples } from '../../routes/monitor.routes';
 
 describe('registry', () => {
   it('gives each engine the monitors that fit it', () => {
-    expect(kindsFor('MYSQL')).toEqual(['CONNECTIONS', 'LONG_QUERIES', 'LATENCY', 'ACCESS_CONNECTIONS']);
-    expect(kindsFor('POSTGRESQL')).toEqual(['CONNECTIONS', 'LONG_QUERIES', 'LATENCY']);
-    expect(kindsFor('REDIS')).toEqual(['CONNECTIONS', 'LATENCY']);
+    expect(kindsFor('MYSQL')).toEqual([
+      'CONNECTIONS', 'LONG_QUERIES', 'LOCK_WAITS', 'DEADLOCKS', 'SLOW_QUERIES', 'LATENCY', 'CACHE_MISS', 'REPLICATION_LAG',
+      'DB_SIZE_GROWTH', 'OPEN_FILES', 'ACCESS_CONNECTIONS',
+    ]);
+    expect(kindsFor('POSTGRESQL')).toEqual([
+      'CONNECTIONS', 'LONG_QUERIES', 'LOCK_WAITS', 'DEADLOCKS', 'PG_IDLE_IN_TX', 'LATENCY', 'CACHE_MISS', 'REPLICATION_LAG',
+      'DB_SIZE_GROWTH', 'PG_WRAPAROUND',
+    ]);
+    expect(kindsFor('REDIS')).toEqual(['CONNECTIONS', 'LATENCY', 'REDIS_MEMORY']);
     expect(kindsFor('MONGODB')).toEqual(['LATENCY']);
   });
   it('says a value in words', () => {
@@ -73,5 +79,33 @@ describe('reduceSamples', () => {
   });
   it('handles gaps with no value', () => {
     expect(reduceSamples([{ at: at(0), value: null, level: 'UNKNOWN' }], 300)).toEqual([{ at: at(0), value: null, min: null, max: null, level: 'UNKNOWN' }]);
+  });
+});
+
+describe('withDiskEstimate', () => {
+  const GB = 1024 ** 3;
+  const growth = (sizeGb: number, perDayGb: number) => ({ value: 5, detail: { sizeBytes: sizeGb * GB, bytesPerDay: perDayGb * GB } });
+  it('leaves the reading alone without a disk size', () => {
+    expect(withDiskEstimate(growth(50, 1), null)).toEqual(growth(50, 1));
+  });
+  it('says the days left and rates them', () => {
+    const far = withDiskEstimate(growth(50, 1), { diskBytes: 100 * GB });
+    expect(far.detail!.daysLeft).toBe(50);
+    expect(far.floor).toBeUndefined();
+    expect(withDiskEstimate(growth(80, 1), { diskBytes: 100 * GB }).floor).toBe('WARNING');
+    expect(withDiskEstimate(growth(95, 1), { diskBytes: 100 * GB }).floor).toBe('CRITICAL');
+  });
+  it('a database that does not grow has no estimate; one bigger than the disk is critical', () => {
+    expect(withDiskEstimate(growth(50, 0), { diskBytes: 100 * GB }).detail!.daysLeft).toBeUndefined();
+    expect(withDiskEstimate(growth(120, 0), { diskBytes: 100 * GB }).floor).toBe('CRITICAL');
+  });
+});
+
+describe('describeValue (database health)', () => {
+  it('says each in words', () => {
+    expect(describeValue('REPLICATION_LAG', 0, { stopped: 'SQL thread No' })).toBe('replication stopped (SQL thread No)');
+    expect(describeValue('DB_SIZE_GROWTH', 12.34, { daysLeft: 20.4 })).toBe('grew 12.3% in 24 h, full in about 20 days');
+    expect(describeValue('OPEN_FILES', 90, { open: 900, max: 1000 })).toBe('900 of 1000 files open (90%)');
+    expect(describeValue('DEADLOCKS', 1)).toBe('1 deadlock since the last check');
   });
 });
