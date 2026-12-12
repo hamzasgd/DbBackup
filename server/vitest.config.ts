@@ -25,6 +25,7 @@ const integrationTests = [
   'src/services/config-bundle.service.test.ts',
   'src/services/monitors/monitor.service.test.ts',
   'src/routes/monitor.routes.test.ts',
+  'src/services/db-gateway/login-failures.test.ts',
   'src/services/sync/sync-engine.service.test.ts',
   'src/test/sync/config-roundtrip.property.test.ts',
   'src/test/sync/conflict-resolver.test.ts',

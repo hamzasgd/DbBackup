@@ -906,6 +906,26 @@ model DbAccessSession {
   @@map("db_access_sessions")
 }
 
+/// A refused login at the database gateway: wrong password, unknown user, an access that is off, expired or
+/// MCP only, or an address shut out after too many failures. Kept as long as the query log; read by the monitors.
+model DbGatewayLoginFailure {
+  id           String   @id @default(uuid())
+  at           DateTime @default(now())
+  /// The login name tried, cut to 32 characters
+  username     String
+  /// wrong password, unknown user, MCP only, turned off, expired, shut out
+  reason       String
+  clientIp     String
+  /// The access the name belongs to, if any (no relation: the row outlives a removed access)
+  accessId     String?
+  connectionId String?
+  userId       String?
+
+  @@index([connectionId, at])
+  @@index([at])
+  @@map("db_gateway_login_failures")
+}
+
 model DbAccessQuery {
   id        String          @id @default(uuid())
   sessionId String

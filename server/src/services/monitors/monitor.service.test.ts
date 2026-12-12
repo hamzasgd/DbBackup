@@ -7,7 +7,7 @@ vi.mock('./collectors/mysql', () => ({ collectMySQL: vi.fn() }));
 
 import { notify } from '../notification.service';
 import { collectMySQL } from './collectors/mysql';
-import { runMonitorChecks, checkConnectionNow } from './monitor.service';
+import { runMonitorChecks, checkConnectionNow, checkBackupSize, ensureMonitors } from './monitor.service';
 import type { Readings } from './collectors/types';
 
 /** Integration (Postgres): monitors read, rated, stored and told of on the heartbeat tick. The database read is mocked. */
@@ -46,7 +46,9 @@ describe('runMonitorChecks', () => {
       ['LONG_QUERIES', 'OK'],
       ['OPEN_FILES', 'UNKNOWN'], // the mocked read did not return it
     ]);
-    expect(await prisma.monitor.count({ where: { connectionId } })).toBe(11);
+    expect(await prisma.monitor.count({ where: { connectionId } })).toBe(16);
+    expect((await monitor('BACKUP_SIZE_CHANGE')).lastCheckedAt).toBeNull(); // read when a backup completes, not on the tick
+    expect((await monitor('GATEWAY_FAILED_LOGINS')).level).toBe('NOT_APPLICABLE'); // no database access yet
     expect((await monitor('LATENCY')).lastValue).toBe(30);
     expect(await prisma.monitorSample.count({ where: { monitor: { connectionId } } })).toBe(10); // not the one that does not apply
     expect(notify).not.toHaveBeenCalled();
@@ -178,7 +180,7 @@ describe('runMonitorChecks', () => {
 
     const other = (await prisma.user.create({ data: { email: `o-${Date.now()}@example.com`, name: 'O', passwordHash: 'h' } })).id;
     expect(await checkConnectionNow(other, connectionId)).toBeNull();
-    expect(await checkConnectionNow(userId, connectionId)).toHaveLength(11);
+    expect(await checkConnectionNow(userId, connectionId)).toHaveLength(16);
   });
 
   it('database growth with a disk size set: days left, and a warning under 30 of them', async () => {
@@ -205,5 +207,106 @@ describe('runMonitorChecks', () => {
     expect(after.level).toBe('CRITICAL'); // under 7 days
     expect(sent()).toContain('MONITOR_CRITICAL');
     expect(vi.mocked(notify).mock.calls.at(-1)![1].details!['Full in']).toMatch(/about 5 days/);
+  });
+
+  const access = (name: string, extra: Record<string, unknown> = {}) => prisma.dbAccess.create({
+    data: {
+      userId, connectionId, name, username: `${name}-${Math.random().toString(36).slice(2, 8)}`, hashNative: 'x', hashSha2: 'x', database: 'shop',
+      tables: [], privileges: ['SELECT'], maxConnections: 5, backendUser: 'b', backendHost: '%', backendPassword: 'x', ...extra,
+    },
+  });
+
+  it('counts failed logins, refused statements and AI calls of the connection\'s accesses, and the next expiry', async () => {
+    connections(1);
+    const ali = await access('ali', { expiresAt: new Date(Date.now() + 2 * 86_400_000) });
+    const bot = await access('bot', { mcpEnabled: true });
+    await access('old', { expiresAt: new Date(Date.now() - 86_400_000) }); // already expired: not "about to"
+    await runMonitorChecks(); // first check: refused statements are counted from here on
+
+    const now = Date.now();
+    await prisma.dbGatewayLoginFailure.createMany({
+      data: [
+        ...Array.from({ length: 11 }, () => ({ username: ali.username, reason: 'wrong password', clientIp: '203.0.113.9', accessId: ali.id, connectionId, userId })),
+        { username: ali.username, reason: 'wrong password', clientIp: '203.0.113.9', accessId: ali.id, connectionId, userId, at: new Date(now - 20 * 60_000) },
+        { username: 'nobody', reason: 'unknown user', clientIp: '203.0.113.9' },
+      ],
+    });
+    const session = await prisma.dbAccessSession.create({ data: { accessId: ali.id, clientIp: '198.51.100.4' } });
+    await prisma.dbAccessQuery.createMany({
+      data: [
+        { sessionId: session.id, kind: 'BLOCKED', sql: 'DROP TABLE orders' },
+        { sessionId: session.id, kind: 'BLOCKED', sql: 'DELETE FROM users' },
+        { sessionId: session.id, kind: 'QUERY', sql: 'SELECT 1' },
+      ],
+    });
+    for (let i = 0; i < 12; i++) {
+      await prisma.auditLog.create({ data: { userId, action: 'MCP_DB_CALL', resource: 'db_access', details: { id: bot.id, access: 'bot', tool: 'query', ok: i < 4 } } });
+    }
+    await prisma.auditLog.create({ data: { userId, action: 'MCP_DB_CALL', resource: 'db_access', details: { id: 'another-users-access', ok: true } } });
+
+    await runMonitorChecks();
+    const failed = await monitor('GATEWAY_FAILED_LOGINS');
+    expect(failed).toMatchObject({ lastValue: 11, level: 'WARNING' }); // not the one 20 minutes ago, not the unknown user
+    expect((failed.lastDetail as { byAddress: unknown[] }).byAddress).toEqual([{ ip: '203.0.113.9', count: 11 }]);
+
+    const blocked = await monitor('GATEWAY_BLOCKED');
+    expect(blocked.lastValue).toBe(2);
+    expect((blocked.lastDetail as { statements: { access: string; sql: string }[] }).statements.map((q) => q.sql).sort()).toEqual(['DELETE FROM users', 'DROP TABLE orders']);
+
+    const mcp = await monitor('MCP_ACTIVITY');
+    expect(mcp).toMatchObject({ lastValue: 12, level: 'WARNING' }); // 8 of 12 failed
+    expect(mcp.lastDetail).toMatchObject({ calls: 12, failed: 8, accesses: [{ name: 'bot', calls: 12, failed: 8 }] });
+
+    const expiry = await monitor('ACCESS_EXPIRY');
+    expect(expiry.level).toBe('WARNING');
+    expect(expiry.lastValue).toBeCloseTo(2, 0);
+    expect(sent()).toEqual(expect.arrayContaining(['MONITOR_WARNING']));
+
+    // Refused statements are counted once: the next check starts where this one ended
+    await runMonitorChecks();
+    expect((await monitor('GATEWAY_BLOCKED')).lastValue).toBe(0);
+  });
+
+  describe('backup size change', () => {
+    const backup = (sizeMb: number, ageMin: number, format = 'COMPRESSED_SQL') => prisma.backup.create({
+      data: {
+        userId, connectionId, fileName: `shop_${ageMin}.sql.gz`, filePath: '/x', dbType: 'MYSQL', dbName: 'shop', status: 'COMPLETED',
+        format: format as never, fileSize: BigInt(sizeMb * 1024 * 1024), createdAt: new Date(Date.now() - ageMin * 60_000),
+      },
+    });
+
+    it('compares each completed backup with the one before in the same format, and is rated at once', async () => {
+      await checkBackupSize((await backup(100, 300)).id);
+      expect(await monitor('BACKUP_SIZE_CHANGE')).toMatchObject({ level: 'UNKNOWN', lastError: expect.stringMatching(/First backup/) });
+
+      await backup(5, 250, 'PLAIN_SQL'); // another format: not compared
+      await checkBackupSize((await backup(30, 200)).id);
+      const shrunk = await monitor('BACKUP_SIZE_CHANGE');
+      expect(shrunk).toMatchObject({ level: 'CRITICAL', lastValue: 70 });
+      expect(vi.mocked(notify).mock.calls.at(-1)![1]).toMatchObject({ event: 'MONITOR_CRITICAL', title: '🔴 Backup 70% smaller than the last one (100 MB → 30 MB) on Shop DB' });
+
+      // A normal one: back to OK at once, without waiting for calm checks
+      await checkBackupSize((await backup(31, 100)).id);
+      expect((await monitor('BACKUP_SIZE_CHANGE')).level).toBe('OK');
+      expect(sent().at(-1)).toBe('MONITOR_RECOVERED');
+
+      await checkBackupSize((await backup(80, 50)).id);
+      expect(await monitor('BACKUP_SIZE_CHANGE')).toMatchObject({ level: 'WARNING' }); // more than twice the size
+
+      // The tick leaves it alone
+      connections(1);
+      await runMonitorChecks();
+      expect((await monitor('BACKUP_SIZE_CHANGE')).level).toBe('WARNING');
+    });
+
+    it('does nothing when turned off, or for a backup that did not complete', async () => {
+      await backup(100, 300);
+      const b = await backup(10, 200);
+      await ensureMonitors({ id: connectionId, userId, type: 'MYSQL' });
+      await prisma.monitor.updateMany({ where: { connectionId, kind: 'BACKUP_SIZE_CHANGE' }, data: { enabled: false } });
+      await checkBackupSize(b.id);
+      expect((await monitor('BACKUP_SIZE_CHANGE')).lastCheckedAt).toBeNull();
+      await checkBackupSize('no-such-backup');
+    });
   });
 });
