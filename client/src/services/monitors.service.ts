@@ -1,11 +1,11 @@
 import api from '../lib/api'
 
 export type MonitorLevel = 'OK' | 'WARNING' | 'CRITICAL' | 'UNKNOWN' | 'NOT_APPLICABLE' | 'OFF'
-export type MonitorUnit = '%' | 's' | 'ms' | 'count'
+export type MonitorUnit = '%' | 's' | 'ms' | 'count' | 'days'
 
 export interface MonitorTopUser { user: string; count: number }
 export interface MonitorQuery { id: number; user: string | null; db: string | null; seconds: number; state: string | null; query: string; blockedBy?: number[] }
-export interface MonitorAccess { id: string; name: string; open: number; max: number; percent: number }
+export interface MonitorAccess { id: string; name: string; open?: number; max?: number; percent?: number; days?: number; expiresAt?: string; calls?: number; failed?: number }
 
 export interface MonitorView {
   id: string
@@ -14,7 +14,8 @@ export interface MonitorView {
   label: string
   description: string
   unit: MonitorUnit
-  source: 'db' | 'app'
+  source: 'db' | 'app' | 'event'
+  direction?: 'higher' | 'lower'
   privilegeHint: string | null
   defaults: { warnAt: number; critAt: number }
   warnAt: number | null
@@ -38,6 +39,10 @@ export interface MonitorView {
     sizeBytes?: number; sizeBefore?: number; since?: string; bytesPerDay?: number; diskBytes?: number; daysLeft?: number
     open?: number; age?: number; database?: string
     used?: number; policy?: string; evicted?: number
+    byAddress?: { ip: string; count: number }[]; byUser?: { user: string; count: number }[]; byReason?: Record<string, number>
+    statements?: { at: string; access: string; ip: string; sql: string }[]
+    calls?: number; failed?: number
+    previousBytes?: number; fileName?: string; previousFileName?: string
   } | null
   options?: { diskBytes?: number }
   lastError: string | null
@@ -67,6 +72,7 @@ export function formatMonitorValue(value: number | null | undefined, unit: Monit
   const v = Math.round(value * 10) / 10
   if (unit === '%') return `${v}%`
   if (unit === 'count') return String(v)
+  if (unit === 'days') return `${v} day${v === 1 ? '' : 's'}`
   return `${v} ${unit}`
 }
 
@@ -83,6 +89,11 @@ export function describeMonitor(m: Pick<MonitorView, 'kind' | 'lastValue' | 'las
   if (m.kind === 'LOCK_WAITS') return `${m.lastValue} waiting`
   if (m.kind === 'DEADLOCKS' || m.kind === 'SLOW_QUERIES') return `${m.lastValue} / check`
   if (m.kind === 'DB_SIZE_GROWTH') return `${m.lastValue > 0 ? '+' : ''}${formatMonitorValue(m.lastValue, '%')} / 24 h`
+  if (m.kind === 'GATEWAY_FAILED_LOGINS') return `${m.lastValue} / 15 min`
+  if (m.kind === 'GATEWAY_BLOCKED') return `${m.lastValue} / check`
+  if (m.kind === 'MCP_ACTIVITY') return `${m.lastValue} calls / h${d.failed ? ` (${d.failed} failed)` : ''}`
+  if (m.kind === 'ACCESS_EXPIRY') return `in ${formatMonitorValue(m.lastValue, 'days')}`
+  if (m.kind === 'BACKUP_SIZE_CHANGE') return m.lastValue >= 0 ? `${formatMonitorValue(m.lastValue, '%')} smaller` : `${formatMonitorValue(-m.lastValue, '%')} larger`
   if (m.kind === 'OPEN_FILES' && d.open !== undefined && d.max !== undefined) return `${d.open} / ${d.max} (${Math.round(m.lastValue)}%)`
   return formatMonitorValue(m.lastValue, m.unit)
 }

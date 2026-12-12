@@ -89,7 +89,9 @@ export async function checkConnectionNow(userId: string, connectionId: string) {
 export async function checkConnection(conn: Conn, opts: { skipIfDown: boolean }): Promise<{ skipped: boolean; alerts: number }> {
   await ensureMonitors(conn);
   const monitors = await prisma.monitor.findMany({ where: { connectionId: conn.id, enabled: true } });
-  const known = monitors.filter((m) => isMonitorKind(m.kind) && MONITORS[m.kind as MonitorKind].engines.includes(conn.type));
+  // Event monitors (backup size) are read when their event happens, not on the tick
+  const known = monitors.filter((m) => isMonitorKind(m.kind) && MONITORS[m.kind as MonitorKind].engines.includes(conn.type)
+    && MONITORS[m.kind as MonitorKind].source !== 'event');
   if (!known.length) return { skipped: false, alerts: 0 };
 
   const beats = await prisma.connectionHeartbeat.findMany({
@@ -156,7 +158,155 @@ async function collect(conn: Conn, monitors: Monitor[], beats: { status: string;
   }
 
   if (kinds.includes('ACCESS_CONNECTIONS')) out.set('ACCESS_CONNECTIONS', await accessReading(conn.id));
+  const securityKinds = kinds.filter((k) => SECURITY_KINDS.includes(k));
+  if (securityKinds.length) {
+    const lastChecked = monitors.find((m) => m.kind === 'GATEWAY_BLOCKED')?.lastCheckedAt ?? null;
+    for (const [k, r] of await securityReadings(conn, securityKinds, lastChecked, new Date())) out.set(k, r);
+  }
   return out;
+}
+
+const SECURITY_KINDS: MonitorKind[] = ['GATEWAY_FAILED_LOGINS', 'GATEWAY_BLOCKED', 'MCP_ACTIVITY', 'ACCESS_EXPIRY'];
+const FAILED_LOGIN_WINDOW_MS = 15 * 60_000;
+const MCP_WINDOW_MS = 3_600_000;
+/** MCP calls at least this many, and more than half failed: a warning */
+const MCP_MIN_CALLS_FOR_ERRORS = 10;
+/** Refused statements are counted from the last check, but never further back than this */
+const BLOCKED_MAX_BACK_MS = 3_600_000;
+
+/** The database accesses of a connection, read from DbBackup's own tables: logins, refused statements, AI calls, end dates */
+export async function securityReadings(
+  conn: Pick<Connection, 'id' | 'userId'>,
+  kinds: MonitorKind[],
+  lastChecked: Date | null,
+  now: Date,
+): Promise<Readings> {
+  const out: Readings = new Map();
+  const accesses = await prisma.dbAccess.findMany({
+    where: { connectionId: conn.id },
+    select: { id: true, name: true, enabled: true, expiresAt: true },
+  });
+  if (!accesses.length) {
+    for (const k of kinds) out.set(k, { value: null, notApplicable: true });
+    return out;
+  }
+  const ids = accesses.map((a) => a.id);
+  const nameOf = new Map(accesses.map((a) => [a.id, a.name]));
+
+  if (kinds.includes('GATEWAY_FAILED_LOGINS')) {
+    const rows = await prisma.dbGatewayLoginFailure.findMany({
+      where: { connectionId: conn.id, at: { gte: new Date(now.getTime() - FAILED_LOGIN_WINDOW_MS) } },
+      select: { username: true, clientIp: true, reason: true },
+      take: 5000,
+    });
+    const count = (key: (r: typeof rows[number]) => string) => {
+      const m = new Map<string, number>();
+      for (const r of rows) m.set(key(r), (m.get(key(r)) ?? 0) + 1);
+      return [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5);
+    };
+    out.set('GATEWAY_FAILED_LOGINS', {
+      value: rows.length,
+      detail: {
+        byAddress: count((r) => r.clientIp).map(([ip, n]) => ({ ip, count: n })),
+        byUser: count((r) => r.username).map(([user, n]) => ({ user, count: n })),
+        byReason: Object.fromEntries(count((r) => r.reason)),
+      },
+    });
+  }
+
+  if (kinds.includes('GATEWAY_BLOCKED')) {
+    const since = new Date(Math.max(lastChecked?.getTime() ?? 0, now.getTime() - BLOCKED_MAX_BACK_MS));
+    const where = { kind: 'BLOCKED', at: { gt: since, lte: now }, session: { accessId: { in: ids } } };
+    const [count, recent] = await Promise.all([
+      prisma.dbAccessQuery.count({ where }),
+      prisma.dbAccessQuery.findMany({
+        where, orderBy: { at: 'desc' }, take: 5,
+        select: { at: true, sql: true, session: { select: { accessId: true, clientIp: true } } },
+      }),
+    ]);
+    out.set('GATEWAY_BLOCKED', {
+      value: count,
+      detail: {
+        since: since.toISOString(),
+        statements: recent.map((q) => ({ at: q.at, access: nameOf.get(q.session.accessId) ?? '?', ip: q.session.clientIp, sql: q.sql.slice(0, 200) })),
+      },
+    });
+  }
+
+  if (kinds.includes('MCP_ACTIVITY')) {
+    const rows = await prisma.$queryRaw<{ id: string; calls: bigint; failed: bigint }[]>`
+      SELECT details->>'id' AS id, count(*) AS calls, count(*) FILTER (WHERE details->>'ok' = 'false') AS failed
+        FROM audit_logs
+       WHERE "userId" = ${conn.userId} AND action = 'MCP_DB_CALL'
+         AND "createdAt" >= ${new Date(now.getTime() - MCP_WINDOW_MS)} AND details->>'id' = ANY(${ids})
+       GROUP BY 1`;
+    const per = rows.map((r) => ({ name: nameOf.get(r.id) ?? '?', calls: Number(r.calls), failed: Number(r.failed) })).sort((a, b) => b.calls - a.calls);
+    const calls = per.reduce((a, r) => a + r.calls, 0);
+    const failed = per.reduce((a, r) => a + r.failed, 0);
+    out.set('MCP_ACTIVITY', {
+      value: calls,
+      floor: calls >= MCP_MIN_CALLS_FOR_ERRORS && failed * 2 > calls ? 'WARNING' : undefined,
+      detail: { calls, failed, accesses: per.slice(0, 5) },
+    });
+  }
+
+  if (kinds.includes('ACCESS_EXPIRY')) {
+    const coming = accesses
+      .filter((a) => a.enabled && a.expiresAt && a.expiresAt.getTime() > now.getTime())
+      .map((a) => ({ id: a.id, name: a.name, expiresAt: a.expiresAt!, days: Math.round(((a.expiresAt!.getTime() - now.getTime()) / 86_400_000) * 10) / 10 }))
+      .sort((a, b) => a.days - b.days);
+    out.set('ACCESS_EXPIRY', coming.length
+      ? { value: coming[0].days, detail: { accesses: coming.slice(0, 5) } }
+      : { value: null, notApplicable: true });
+  }
+  return out;
+}
+
+/**
+ * After a backup completes: its size against the connection's last completed backup in the same format. Rated and
+ * told like the other monitors; never fails the backup.
+ */
+export async function checkBackupSize(backupId: string): Promise<void> {
+  try {
+    const b = await prisma.backup.findUnique({
+      where: { id: backupId },
+      select: { id: true, connectionId: true, format: true, fileSize: true, fileName: true, createdAt: true, status: true },
+    });
+    if (!b?.connectionId || b.status !== 'COMPLETED') return;
+    const conn = await prisma.connection.findUnique({ where: { id: b.connectionId } });
+    if (!conn) return;
+    await ensureMonitors(conn);
+    const m = await prisma.monitor.findUnique({ where: { connectionId_kind: { connectionId: conn.id, kind: 'BACKUP_SIZE_CHANGE' } } });
+    if (!m?.enabled) return;
+    const prev = await prisma.backup.findFirst({
+      where: { connectionId: conn.id, status: 'COMPLETED', format: b.format, fileSize: { gt: 0 }, id: { not: b.id }, createdAt: { lt: b.createdAt } },
+      orderBy: { createdAt: 'desc' },
+      select: { id: true, fileSize: true, fileName: true },
+    });
+    await applyReading(conn, m, backupSizeReading(Number(b.fileSize), prev ? Number(prev.fileSize) : null, b, prev), new Date());
+  } catch (e) {
+    logger.warn(`Backup size check failed for backup ${backupId}: ${errorText(e)}`);
+  }
+}
+
+/** Twice the size or more: a warning, whatever the thresholds (which are for shrinking) */
+export const BACKUP_GROWTH_WARN_PCT = 100;
+
+export function backupSizeReading(
+  sizeBytes: number,
+  previousBytes: number | null,
+  b: { id: string; fileName: string },
+  prev: { id: string; fileName: string } | null,
+): Reading {
+  if (previousBytes === null || !prev) {
+    return { value: null, error: 'First backup in this format: compared from the next one', detail: { sizeBytes, backupId: b.id, fileName: b.fileName } };
+  }
+  const shrink = Math.round(((previousBytes - sizeBytes) / previousBytes) * 1000) / 10;
+  return {
+    value: shrink,
+    floor: -shrink >= BACKUP_GROWTH_WARN_PCT ? 'WARNING' : undefined,
+    detail: { sizeBytes, previousBytes, backupId: b.id, fileName: b.fileName, previousFileName: prev.fileName },
+  };
 }
 
 /** The busiest database access of a connection, as open gateway sessions against its limit */
@@ -203,8 +353,10 @@ async function applyReading(conn: Conn, m: Monitor, raw: Reading, now: Date): Pr
     ? 'NOT_APPLICABLE'
     : reading.error || reading.value === null
       ? 'UNKNOWN'
-      : levelFor(reading.value, warnAt, critAt, reading.floor);
-  const state = nextState({ level: m.level as Level, calmChecks: m.calmChecks }, measured);
+      : levelFor(reading.value, warnAt, critAt, reading.floor, MONITORS[kind].direction);
+  const state = MONITORS[kind].immediate
+    ? { level: measured, calmChecks: 0 }
+    : nextState({ level: m.level as Level, calmChecks: m.calmChecks }, measured);
   const alert = alertFor(m.notifiedLevel as Level | null, state.level, m.lastNotifiedAt, now, REMIND_MS);
 
   const error = reading.error
@@ -244,7 +396,7 @@ async function applyReading(conn: Conn, m: Monitor, raw: Reading, now: Date): Pr
 export function formatValue(value: number | null, unit: Unit): string {
   if (value === null) return '—';
   const v = Math.round(value * 10) / 10;
-  return unit === '%' ? `${v}%` : unit === 'count' ? String(v) : `${v} ${unit}`;
+  return unit === '%' ? `${v}%` : unit === 'count' ? String(v) : unit === 'days' ? `${v} day${v === 1 ? '' : 's'}` : `${v} ${unit}`;
 }
 
 export function alertPayload(
@@ -258,9 +410,12 @@ export function alertPayload(
   const def = MONITORS[kind];
   const said = describeValue(kind, reading.value, reading.detail);
   const event: NotificationEventType = alert === 'RECOVERED' ? 'MONITOR_RECOVERED' : alert === 'WARNING' ? 'MONITOR_WARNING' : 'MONITOR_CRITICAL';
+  // Counts, days and backup sizes read better said in words than as "<label> at <value>"
+  const inWords = ['GATEWAY_FAILED_LOGINS', 'GATEWAY_BLOCKED', 'MCP_ACTIVITY', 'ACCESS_EXPIRY', 'BACKUP_SIZE_CHANGE'].includes(kind);
+  const what = inWords ? said.charAt(0).toUpperCase() + said.slice(1) : `${def.label} at ${formatValue(reading.value, def.unit)}`;
   const title = alert === 'RECOVERED'
     ? `✅ ${def.label} back to normal on ${connName}`
-    : `${alert === 'WARNING' ? '⚠️' : '🔴'} ${alert === 'REMINDER' ? 'Still critical: ' : ''}${def.label} at ${formatValue(reading.value, def.unit)} on ${connName}`;
+    : `${alert === 'WARNING' ? '⚠️' : '🔴'} ${alert === 'REMINDER' ? 'Still critical: ' : ''}${what} on ${connName}`;
   const message = alert === 'RECOVERED'
     ? `${def.label} on "${connName}" is back below its warning level: ${said}.`
     : `${def.label} on "${connName}" is ${alert === 'WARNING' ? 'at its warning level' : 'critical'}: ${said}.`;
@@ -287,5 +442,23 @@ export function alertPayload(
   if (typeof d.lastError === 'string') details['Last error'] = d.lastError.slice(0, 200);
   if (typeof d.daysLeft === 'number') details['Full in'] = `about ${Math.max(0, Math.round(d.daysLeft))} days`;
   if (typeof d.evicted === 'number' && d.evicted > 0) details['Keys evicted since last check'] = String(d.evicted);
+  if (Array.isArray(d.byAddress) && d.byAddress.length) {
+    details['From addresses'] = (d.byAddress as { ip: string; count: number }[]).map((a) => `${a.ip} (${a.count})`).join(', ');
+  }
+  if (Array.isArray(d.byUser) && d.byUser.length) {
+    details['Login names tried'] = (d.byUser as { user: string; count: number }[]).map((u) => `${u.user} (${u.count})`).join(', ');
+  }
+  if (Array.isArray(d.statements) && d.statements.length) {
+    const q = (d.statements as { access: string; sql: string }[])[0];
+    details['Latest refused'] = `${q.access}: ${q.sql.slice(0, 120)}`;
+  }
+  if (kind === 'MCP_ACTIVITY' && Array.isArray(d.accesses) && d.accesses.length) {
+    details['By access'] = (d.accesses as { name: string; calls: number; failed: number }[]).map((a) => `${a.name} (${a.calls}, ${a.failed} failed)`).join(', ');
+  }
+  if (kind === 'ACCESS_EXPIRY' && Array.isArray(d.accesses) && d.accesses.length) {
+    details.Expiring = (d.accesses as { name: string; days: number }[]).map((a) => `${a.name} in ${a.days} days`).join(', ');
+  }
+  if (typeof d.fileName === 'string') details.Backup = d.fileName;
+  if (typeof d.previousFileName === 'string') details['Compared with'] = d.previousFileName;
   return { event, title, message, details };
 }

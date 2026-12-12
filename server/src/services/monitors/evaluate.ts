@@ -17,11 +17,15 @@ export function isRated(l: Level): l is Rated {
   return l === 'OK' || l === 'WARNING' || l === 'CRITICAL';
 }
 
-/** The level a value reaches; `floor` raises it whatever the value (e.g. connections were refused) */
-export function levelFor(value: number, warnAt: number | null, critAt: number | null, floor?: Rated): Rated {
+/**
+ * The level a value reaches: at or above a threshold, or at or below it for a `lower` kind (days left). `floor`
+ * raises it whatever the value (e.g. connections were refused).
+ */
+export function levelFor(value: number, warnAt: number | null, critAt: number | null, floor?: Rated, direction: 'higher' | 'lower' = 'higher'): Rated {
+  const reached = (t: number | null) => t !== null && (direction === 'lower' ? value <= t : value >= t);
   let level: Rated = 'OK';
-  if (critAt !== null && value >= critAt) level = 'CRITICAL';
-  else if (warnAt !== null && value >= warnAt) level = 'WARNING';
+  if (reached(critAt)) level = 'CRITICAL';
+  else if (reached(warnAt)) level = 'WARNING';
   if (floor && RANK[floor] > RANK[level]) level = floor;
   return level;
 }

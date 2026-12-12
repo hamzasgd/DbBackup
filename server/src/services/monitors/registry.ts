@@ -3,15 +3,18 @@ import type { DatabaseType } from '@prisma/client';
 /**
  * The monitors there are. Each one is read on the heartbeat tick (see monitor.service.ts), from the database itself
  * (`source: 'db'`, one short session per connection, collectors/) or from DbBackup's own tables (`source: 'app'`).
- * Higher values are worse for every kind: a level is reached when the value is at or above its threshold.
+ * Most kinds are worse when higher: a level is reached at or above its threshold. A `direction: 'lower'` kind is the
+ * other way round (days until something runs out). `source: 'event'` kinds are not read on the tick but when their
+ * event happens (a backup completes).
  */
 
 export type MonitorKind =
   | 'CONNECTIONS' | 'LONG_QUERIES' | 'LOCK_WAITS' | 'DEADLOCKS' | 'SLOW_QUERIES' | 'PG_IDLE_IN_TX' | 'LATENCY'
   | 'CACHE_MISS' | 'REPLICATION_LAG' | 'DB_SIZE_GROWTH' | 'OPEN_FILES' | 'PG_WRAPAROUND' | 'REDIS_MEMORY'
-  | 'ACCESS_CONNECTIONS';
+  | 'ACCESS_CONNECTIONS' | 'GATEWAY_FAILED_LOGINS' | 'GATEWAY_BLOCKED' | 'MCP_ACTIVITY' | 'ACCESS_EXPIRY'
+  | 'BACKUP_SIZE_CHANGE';
 export type Level = 'OK' | 'WARNING' | 'CRITICAL' | 'UNKNOWN' | 'NOT_APPLICABLE';
-export type Unit = '%' | 's' | 'ms' | 'count';
+export type Unit = '%' | 's' | 'ms' | 'count' | 'days';
 
 export interface MonitorDef {
   kind: MonitorKind;
@@ -19,7 +22,11 @@ export interface MonitorDef {
   description: string;
   unit: Unit;
   engines: DatabaseType[];
-  source: 'db' | 'app';
+  source: 'db' | 'app' | 'event';
+  /** 'lower': a level is reached at or below its threshold */
+  direction?: 'higher' | 'lower';
+  /** Rated on each reading as it is, without waiting for calm checks (one reading per event) */
+  immediate?: boolean;
   warnAt: number;
   critAt: number;
   /** On for a connection when its monitors are first set up */
@@ -202,6 +209,68 @@ export const MONITORS: Record<MonitorKind, MonitorDef> = {
     critAt: 100,
     defaultOn: true,
   },
+  GATEWAY_FAILED_LOGINS: {
+    kind: 'GATEWAY_FAILED_LOGINS',
+    label: 'Failed logins at the gateway',
+    description: 'Logins to this database\'s accesses refused at the gateway in the last 15 minutes: wrong '
+      + 'passwords, accesses that are off or expired, and addresses shut out after too many tries.',
+    unit: 'count',
+    engines: MYSQL_LIKE,
+    source: 'app',
+    warnAt: 10,
+    critAt: 50,
+    defaultOn: true,
+  },
+  GATEWAY_BLOCKED: {
+    kind: 'GATEWAY_BLOCKED',
+    label: 'Refused statements',
+    description: 'Statements the gateway refused since the last check because the access does not allow them '
+      + '(a write on a read-only access, a table it does not cover).',
+    unit: 'count',
+    engines: MYSQL_LIKE,
+    source: 'app',
+    warnAt: 5,
+    critAt: 50,
+    defaultOn: true,
+  },
+  MCP_ACTIVITY: {
+    kind: 'MCP_ACTIVITY',
+    label: 'AI (MCP) activity',
+    description: 'Calls through the accesses\' AI (MCP) endpoints in the last hour. More than half of them failing '
+      + '(with at least 10 calls) is a warning too.',
+    unit: 'count',
+    engines: MYSQL_LIKE,
+    source: 'app',
+    warnAt: 500,
+    critAt: 2000,
+    defaultOn: true,
+  },
+  ACCESS_EXPIRY: {
+    kind: 'ACCESS_EXPIRY',
+    label: 'Accesses about to expire',
+    description: 'Days until the first access that is on expires, so no one is locked out by surprise. Not used '
+      + 'when no access has an end date.',
+    unit: 'days',
+    engines: MYSQL_LIKE,
+    source: 'app',
+    direction: 'lower',
+    warnAt: 3,
+    critAt: 1,
+    defaultOn: true,
+  },
+  BACKUP_SIZE_CHANGE: {
+    kind: 'BACKUP_SIZE_CHANGE',
+    label: 'Backup size change',
+    description: 'Checked when a backup completes: how much smaller it is than the connection\'s last completed '
+      + 'backup in the same format, in %. Much smaller often means missing data; twice the size or more is a warning too.',
+    unit: '%',
+    engines: [...SQL, 'MONGODB', 'REDIS'],
+    source: 'event',
+    immediate: true,
+    warnAt: 25,
+    critAt: 50,
+    defaultOn: true,
+  },
 };
 
 export const MONITOR_KINDS = Object.keys(MONITORS) as MonitorKind[];
@@ -216,6 +285,8 @@ export function kindsFor(type: DatabaseType): MonitorKind[] {
 }
 
 const round1 = (v: number): number => Math.round(v * 10) / 10;
+const mb = (b: number): string => (b >= 1024 ** 3 ? `${round1(b / 1024 ** 3)} GB`
+  : b >= 1024 ** 2 ? `${round1(b / 1024 ** 2)} MB` : b >= 1024 ? `${round1(b / 1024)} KB` : `${b} B`);
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 
 /** The value in words, for alerts: "142 of 151 connections (94%)" */
@@ -254,6 +325,25 @@ export function describeValue(kind: MonitorKind, value: number | null, detail?: 
       return `oldest transaction ID at ${round1(value)}% of the limit${d.database ? ` (${String(d.database)})` : ''}`;
     case 'REDIS_MEMORY':
       return `${Math.round(value)}% of maxmemory${num(d.evicted) ? `, ${num(d.evicted)} keys evicted` : ''}`;
+    case 'GATEWAY_FAILED_LOGINS':
+      return `${value} failed login${value === 1 ? '' : 's'} in 15 minutes`;
+    case 'GATEWAY_BLOCKED':
+      return `${value} statement${value === 1 ? '' : 's'} refused since the last check`;
+    case 'MCP_ACTIVITY': {
+      const failed = num(d.failed);
+      return `${value} AI call${value === 1 ? '' : 's'} in the last hour${failed ? `, ${failed} failed` : ''}`;
+    }
+    case 'ACCESS_EXPIRY': {
+      const first = Array.isArray(d.accesses) ? (d.accesses[0] as { name?: string } | undefined) : undefined;
+      const days = round1(value);
+      return `${first?.name ? `"${first.name}"` : 'an access'} expires in ${days} day${days === 1 ? '' : 's'}`;
+    }
+    case 'BACKUP_SIZE_CHANGE': {
+      const was = num(d.previousBytes);
+      const now = num(d.sizeBytes);
+      const sizes = was !== null && now !== null ? ` (${mb(was)} → ${mb(now)})` : '';
+      return value >= 0 ? `backup ${round1(value)}% smaller than the last one${sizes}` : `backup ${round1(-value)}% larger than the last one${sizes}`;
+    }
     case 'ACCESS_CONNECTIONS': {
       const top = Array.isArray(d.accesses) ? (d.accesses[0] as { name?: string; open?: number; max?: number } | undefined) : undefined;
       return top?.name !== undefined ? `"${top.name}" uses ${top.open} of ${top.max} connections (${Math.round(value)}%)` : `${Math.round(value)}%`;

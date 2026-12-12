@@ -422,6 +422,8 @@ export class GatewayServer {
       }
 
       if (!internal && this.shutOut(key)) {
+        // Told too, so a guessing run stays visible after it is shut out
+        this.o.hooks.loginFailed?.(hello.user.slice(0, MAX_USERNAME), ip, 'shut out');
         return refuse(ER_ACCESS_DENIED, '28000', 'Too many failed logins from your address. Try again in 15 minutes.');
       }
 

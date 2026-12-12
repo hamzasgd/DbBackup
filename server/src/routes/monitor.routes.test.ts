@@ -65,7 +65,8 @@ describe('/api/monitors', () => {
     const data = r.json.data as { heartbeatEnabled: boolean; monitors: { kind: string; warnAt: number; level: string }[] };
     expect(data.monitors.map((m) => m.kind)).toEqual([
       'CONNECTIONS', 'LONG_QUERIES', 'LOCK_WAITS', 'DEADLOCKS', 'SLOW_QUERIES', 'LATENCY', 'CACHE_MISS', 'REPLICATION_LAG',
-      'DB_SIZE_GROWTH', 'OPEN_FILES', 'ACCESS_CONNECTIONS',
+      'DB_SIZE_GROWTH', 'OPEN_FILES', 'ACCESS_CONNECTIONS', 'GATEWAY_FAILED_LOGINS', 'GATEWAY_BLOCKED', 'MCP_ACTIVITY',
+      'ACCESS_EXPIRY', 'BACKUP_SIZE_CHANGE',
     ]);
     expect(data.monitors[0]).toMatchObject({ warnAt: 80, level: 'UNKNOWN' });
     expect((await req(other, 'GET', `/connection/${connectionId}`)).status).toBe(404);
@@ -83,6 +84,15 @@ describe('/api/monitors', () => {
     const back = await req(owner, 'PUT', `/connection/${connectionId}/CONNECTIONS`, { warnAt: null, critAt: null });
     expect(back.json.data).toMatchObject({ warnAt: 80, critAt: 95, custom: false });
     expect(await prisma.auditLog.count({ where: { userId: owner, action: 'MONITOR_UPDATE' } })).toBe(2);
+  });
+
+  it('for days left, the warning level must not be below the critical one', async () => {
+    const r = await req(owner, 'PUT', `/connection/${connectionId}/ACCESS_EXPIRY`, { warnAt: 7, critAt: 2 });
+    expect(r.status).toBe(200);
+    expect(r.json.data).toMatchObject({ direction: 'lower', warnAt: 7, critAt: 2 });
+    const bad = await req(owner, 'PUT', `/connection/${connectionId}/ACCESS_EXPIRY`, { warnAt: 1, critAt: 2 });
+    expect(bad.status).toBe(400);
+    expect(bad.json).toMatchObject({ success: false });
   });
 
   it('takes a disk size for database growth only, and clears it with null', async () => {

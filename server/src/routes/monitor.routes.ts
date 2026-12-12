@@ -32,6 +32,7 @@ export function view(m: Monitor) {
     description: def.description,
     unit: def.unit,
     source: def.source,
+    direction: def.direction ?? 'higher',
     privilegeHint: def.privilegeHint ?? null,
     defaults: { warnAt: def.warnAt, critAt: def.critAt },
     warnAt: t.warnAt,
@@ -140,7 +141,13 @@ router.put('/connection/:connectionId/:kind', validate(monitorUpdateSchema), asy
       data.options = (typeof diskBytes === 'number' ? { diskBytes } : {}) as Prisma.InputJsonValue;
     }
     const t = thresholds({ kind, warnAt: data.warnAt !== undefined ? data.warnAt : current.warnAt, critAt: data.critAt !== undefined ? data.critAt : current.critAt });
-    if (t.warnAt !== null && t.critAt !== null && t.warnAt > t.critAt) throw new AppError('The warning level must not be above the critical level', 400);
+    if (t.warnAt !== null && t.critAt !== null) {
+      if (MONITORS[kind].direction === 'lower' ? t.warnAt < t.critAt : t.warnAt > t.critAt) {
+        throw new AppError(MONITORS[kind].direction === 'lower'
+          ? 'The warning level must not be below the critical level'
+          : 'The warning level must not be above the critical level', 400);
+      }
+    }
     // A monitor turned back on starts again from nothing, rather than from what it read before it was off
     if (body.enabled === true && !current.enabled) { data.level = 'UNKNOWN'; data.calmChecks = 0; }
     const updated = await prisma.monitor.update({ where: { id: current.id }, data });

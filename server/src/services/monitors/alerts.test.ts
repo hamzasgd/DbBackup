@@ -3,7 +3,8 @@ import { describe, it, expect, vi } from 'vitest';
 vi.mock('../../config/database', () => ({ prisma: {} }));
 vi.mock('../notification.service', () => ({ notify: vi.fn() }));
 
-import { alertPayload, formatValue, thresholds, withDiskEstimate } from './monitor.service';
+import { alertPayload, backupSizeReading, formatValue, thresholds, withDiskEstimate } from './monitor.service';
+import { levelFor } from './evaluate';
 import { describeValue, kindsFor } from './registry';
 import { reduceSamples } from '../../routes/monitor.routes';
 
@@ -11,14 +12,15 @@ describe('registry', () => {
   it('gives each engine the monitors that fit it', () => {
     expect(kindsFor('MYSQL')).toEqual([
       'CONNECTIONS', 'LONG_QUERIES', 'LOCK_WAITS', 'DEADLOCKS', 'SLOW_QUERIES', 'LATENCY', 'CACHE_MISS', 'REPLICATION_LAG',
-      'DB_SIZE_GROWTH', 'OPEN_FILES', 'ACCESS_CONNECTIONS',
+      'DB_SIZE_GROWTH', 'OPEN_FILES', 'ACCESS_CONNECTIONS', 'GATEWAY_FAILED_LOGINS', 'GATEWAY_BLOCKED', 'MCP_ACTIVITY',
+      'ACCESS_EXPIRY', 'BACKUP_SIZE_CHANGE',
     ]);
     expect(kindsFor('POSTGRESQL')).toEqual([
       'CONNECTIONS', 'LONG_QUERIES', 'LOCK_WAITS', 'DEADLOCKS', 'PG_IDLE_IN_TX', 'LATENCY', 'CACHE_MISS', 'REPLICATION_LAG',
-      'DB_SIZE_GROWTH', 'PG_WRAPAROUND',
+      'DB_SIZE_GROWTH', 'PG_WRAPAROUND', 'BACKUP_SIZE_CHANGE',
     ]);
-    expect(kindsFor('REDIS')).toEqual(['CONNECTIONS', 'LATENCY', 'REDIS_MEMORY']);
-    expect(kindsFor('MONGODB')).toEqual(['LATENCY']);
+    expect(kindsFor('REDIS')).toEqual(['CONNECTIONS', 'LATENCY', 'REDIS_MEMORY', 'BACKUP_SIZE_CHANGE']);
+    expect(kindsFor('MONGODB')).toEqual(['LATENCY', 'BACKUP_SIZE_CHANGE']);
   });
   it('says a value in words', () => {
     expect(describeValue('CONNECTIONS', 94, { connected: 142, max: 151 })).toBe('142 of 151 connections (94%)');
@@ -107,5 +109,45 @@ describe('describeValue (database health)', () => {
     expect(describeValue('DB_SIZE_GROWTH', 12.34, { daysLeft: 20.4 })).toBe('grew 12.3% in 24 h, full in about 20 days');
     expect(describeValue('OPEN_FILES', 90, { open: 900, max: 1000 })).toBe('900 of 1000 files open (90%)');
     expect(describeValue('DEADLOCKS', 1)).toBe('1 deadlock since the last check');
+  });
+});
+
+describe('lower is worse (days left)', () => {
+  it('reaches a level at or below its threshold', () => {
+    expect(levelFor(10, 3, 1, undefined, 'lower')).toBe('OK');
+    expect(levelFor(3, 3, 1, undefined, 'lower')).toBe('WARNING');
+    expect(levelFor(0.5, 3, 1, undefined, 'lower')).toBe('CRITICAL');
+  });
+});
+
+describe('backupSizeReading', () => {
+  const b = { id: 'b2', fileName: 'shop_2.sql.gz' };
+  const prev = { id: 'b1', fileName: 'shop_1.sql.gz' };
+  it('has nothing to compare the first backup with', () => {
+    expect(backupSizeReading(100, null, b, null)).toMatchObject({ value: null, error: expect.stringMatching(/First backup/) });
+  });
+  it('is the share it shrank; twice the size or more is a warning whatever the thresholds', () => {
+    expect(backupSizeReading(40, 100, b, prev)).toMatchObject({ value: 60, detail: { previousBytes: 100, previousFileName: 'shop_1.sql.gz' } });
+    expect(backupSizeReading(110, 100, b, prev).floor).toBeUndefined();
+    const doubled = backupSizeReading(250, 100, b, prev);
+    expect(doubled).toMatchObject({ value: -150, floor: 'WARNING' });
+  });
+  it('says it in words, and alerts with the sizes', () => {
+    expect(describeValue('BACKUP_SIZE_CHANGE', 60, { sizeBytes: 400 * 1024 ** 2, previousBytes: 1024 ** 3 })).toBe('backup 60% smaller than the last one (1 GB → 400 MB)');
+    expect(describeValue('BACKUP_SIZE_CHANGE', -150, {})).toBe('backup 150% larger than the last one');
+    const p = alertPayload('CRITICAL', 'Shop', 'BACKUP_SIZE_CHANGE', backupSizeReading(40, 100, b, prev), { warnAt: 25, critAt: 50 }, new Date());
+    expect(p.title).toBe('🔴 Backup 60% smaller than the last one (100 B → 40 B) on Shop');
+    expect(p.details).toMatchObject({ Backup: 'shop_2.sql.gz', 'Compared with': 'shop_1.sql.gz' });
+  });
+});
+
+describe('security monitors in words', () => {
+  it('titles alerts with what happened', () => {
+    const p = alertPayload('WARNING', 'Shop', 'GATEWAY_FAILED_LOGINS', { value: 12, detail: { byAddress: [{ ip: '203.0.113.9', count: 12 }], byUser: [{ user: 'root', count: 12 }] } }, { warnAt: 10, critAt: 50 }, new Date());
+    expect(p.title).toBe('⚠️ 12 failed logins in 15 minutes on Shop');
+    expect(p.details).toMatchObject({ 'From addresses': '203.0.113.9 (12)', 'Login names tried': 'root (12)' });
+    expect(alertPayload('WARNING', 'Shop', 'ACCESS_EXPIRY', { value: 2.5, detail: { accesses: [{ name: 'Ali', days: 2.5 }] } }, { warnAt: 3, critAt: 1 }, new Date()).title)
+      .toBe('⚠️ "Ali" expires in 2.5 days on Shop');
+    expect(formatValue(1, 'days')).toBe('1 day');
   });
 });

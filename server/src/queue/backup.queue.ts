@@ -17,6 +17,7 @@ import { logAudit } from '../services/audit.service';
 import { assertQuotaAllowsFile } from '../services/quota.service';
 import { toEngineConfig } from '../services/engines/connection-config';
 import { startProgressTracker, expectedBackupBytes, ProgressTracker } from '../services/backup-progress.service';
+import { checkBackupSize } from '../services/monitors/monitor.service';
 
 export const BACKUP_QUEUE_NAME = 'backups';
 
@@ -244,6 +245,9 @@ export function createBackupWorker(): Worker<BackupJobData> {
             verified: verification.valid,
           });
         }
+
+        // Database monitor: this backup's size against the last one (never fails the backup)
+        await checkBackupSize(backupId);
 
         // ── Step 5: Notify on completion ──
         if (userId) {

@@ -106,11 +106,63 @@ export function MonitorDetail({ m }: { m: MonitorView }) {
         <div>
           <p className="mb-1 font-medium text-gray-700">Accesses</p>
           <ul className="space-y-0.5">
-            {d.accesses.map((a) => <li key={a.id}>{a.name}: {a.open} of {a.max} ({Math.round(a.percent)}%)</li>)}
+            {d.accesses.map((a) => (
+              <li key={a.id ?? a.name}>
+                {a.name}:{' '}
+                {a.days !== undefined ? `expires in ${a.days} days${a.expiresAt ? ` (${new Date(a.expiresAt).toLocaleString()})` : ''}`
+                  : a.calls !== undefined ? `${a.calls} calls, ${a.failed ?? 0} failed`
+                    : `${a.open} of ${a.max} (${Math.round(a.percent ?? 0)}%)`}
+              </li>
+            ))}
           </ul>
         </div>
       )}
-      {m.level === 'NOT_APPLICABLE' && m.kind === 'ACCESS_CONNECTIONS' && <p>No database access is set up for this connection.</p>}
+      {m.level === 'NOT_APPLICABLE' && ['ACCESS_CONNECTIONS', 'GATEWAY_FAILED_LOGINS', 'GATEWAY_BLOCKED', 'MCP_ACTIVITY'].includes(m.kind) && (
+        <p>No database access is set up for this connection.</p>
+      )}
+      {m.level === 'NOT_APPLICABLE' && m.kind === 'ACCESS_EXPIRY' && <p>No access that is on has an end date.</p>}
+      {(!!d.byAddress?.length || !!d.byUser?.length) && (
+        <div className="grid gap-3 sm:grid-cols-3">
+          {!!d.byAddress?.length && (
+            <div>
+              <p className="mb-1 font-medium text-gray-700">From</p>
+              <ul className="space-y-0.5 font-mono">{d.byAddress.map((a) => <li key={a.ip}>{a.ip}: {a.count}</li>)}</ul>
+            </div>
+          )}
+          {!!d.byUser?.length && (
+            <div>
+              <p className="mb-1 font-medium text-gray-700">Login names tried</p>
+              <ul className="space-y-0.5 font-mono">{d.byUser.map((u) => <li key={u.user}>{u.user}: {u.count}</li>)}</ul>
+            </div>
+          )}
+          {d.byReason && (
+            <div>
+              <p className="mb-1 font-medium text-gray-700">Why</p>
+              <ul className="space-y-0.5">{Object.entries(d.byReason).map(([r, n]) => <li key={r}>{r}: {n}</li>)}</ul>
+            </div>
+          )}
+        </div>
+      )}
+      {!!d.statements?.length && (
+        <div>
+          <p className="mb-1 font-medium text-gray-700">Latest refused</p>
+          <ul className="space-y-1">
+            {d.statements.map((q, i) => (
+              <li key={i} className="rounded bg-gray-50 p-1.5">
+                <span className="text-gray-400">{new Date(q.at).toLocaleTimeString()} · {q.access} · {q.ip}</span>
+                <div className="mt-0.5 font-mono text-gray-700 break-all">{q.sql}</div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {m.kind === 'BACKUP_SIZE_CHANGE' && d.sizeBytes !== undefined && (
+        <p>
+          {d.fileName}: <b>{formatBytes(d.sizeBytes)}</b>
+          {d.previousBytes !== undefined && <> · the one before ({d.previousFileName}): {formatBytes(d.previousBytes)}</>}
+          {' '}· checked when each backup completes, so Check now does not change it.
+        </p>
+      )}
     </div>
   )
 }
@@ -135,7 +187,9 @@ export function MonitorSettingsModal({ m, connectionId, onClose }: { m: MonitorV
   const w = num(warnAt)
   const c = num(critAt)
   const disk = num(diskGb)
-  const invalid = (w !== null && !Number.isFinite(w)) || (c !== null && !Number.isFinite(c)) || (w !== null && c !== null && w > c)
+  const lower = m.direction === 'lower'
+  const invalid = (w !== null && !Number.isFinite(w)) || (c !== null && !Number.isFinite(c))
+    || (w !== null && c !== null && (lower ? w < c : w > c))
     || (disk !== null && !(disk > 0))
   const unit = m.unit === 'count' ? '' : ` (${m.unit})`
   return (
@@ -160,7 +214,7 @@ export function MonitorSettingsModal({ m, connectionId, onClose }: { m: MonitorV
             hint="The disk the database is on. Set it for a “full in N days” estimate: under 30 days is a warning, under 7 critical."
           />
         )}
-        {invalid && <p className="text-xs text-red-600">The warning level must be a number no higher than the critical level, and the disk size above 0.</p>}
+        {invalid && <p className="text-xs text-red-600">{lower ? 'The warning level must be a number no lower than the critical level.' : 'The warning level must be a number no higher than the critical level, and the disk size above 0.'}</p>}
         <div className="flex items-center justify-between pt-2">
           <Button
             variant="ghost"

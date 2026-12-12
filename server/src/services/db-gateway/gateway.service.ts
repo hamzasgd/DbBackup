@@ -3,6 +3,7 @@ import fs from 'fs';
 import net from 'net';
 import tls from 'tls';
 import { prisma } from '../../config/database';
+import { recordLoginFailure, flushLoginFailures } from './login-failures';
 import { logger } from '../../config/logger';
 import { decrypt, encrypt } from '../crypto.service';
 import { toEngineConfig } from '../engines/connection-config';
@@ -402,6 +403,7 @@ export async function startDbGateway(): Promise<void> {
       },
       loginFailed: (username, ip, reason) => {
         logger.warn(`DB gateway: login refused for ${sanitizeForLog(username).slice(0, 64)} from ${ip} (${reason})`);
+        recordLoginFailure(username, ip, reason);
       },
       // For the operator: the client was given the reference only
       internalError: (what, error) => logger.error(`DB gateway: ${what}`, error),
@@ -570,6 +572,7 @@ export async function pruneLog(days: number, maxBytes: number): Promise<void> {
   try {
     const before = new Date(Date.now() - days * 86_400_000);
     await prisma.dbAccessQuery.deleteMany({ where: { at: { lt: before } } });
+    await prisma.dbGatewayLoginFailure.deleteMany({ where: { at: { lt: before } } });
     await prisma.dbAccessSession.deleteMany({ where: { endedAt: { lt: new Date(Date.now() - Math.max(days, 90) * 86_400_000) } } });
     if (maxBytes > 0) await shrinkLog(maxBytes);
   } catch (e) {
@@ -583,6 +586,7 @@ export async function stopDbGateway(): Promise<void> {
   await gateway?.stop();
   gateway = null;
   await flushQueries();
+  await flushLoginFailures();
   for (const [key, p] of tunnels) {
     tunnels.delete(key);
     p.then((e) => { e.dead = true; e.tunnel.close(); }).catch(() => {});
