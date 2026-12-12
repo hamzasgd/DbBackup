@@ -134,9 +134,10 @@ router.put('/connection/:connectionId/:kind', validate(monitorUpdateSchema), asy
     if (body.critAt !== undefined) data.critAt = body.critAt;
     if (body.options !== undefined) {
       if (body.options.diskBytes !== undefined && kind !== 'DB_SIZE_GROWTH') throw new AppError('Only database growth takes a disk size', 400);
-      const merged: Record<string, unknown> = { ...((current.options ?? {}) as Record<string, unknown>), ...body.options };
-      for (const k of Object.keys(merged)) if (merged[k] === null) delete merged[k];
-      data.options = merged as Prisma.InputJsonValue;
+      // Only the known option, by name: nothing from the request becomes a key of its own
+      const stored = (current.options ?? {}) as { diskBytes?: unknown };
+      const diskBytes = body.options.diskBytes !== undefined ? body.options.diskBytes : stored.diskBytes;
+      data.options = (typeof diskBytes === 'number' ? { diskBytes } : {}) as Prisma.InputJsonValue;
     }
     const t = thresholds({ kind, warnAt: data.warnAt !== undefined ? data.warnAt : current.warnAt, critAt: data.critAt !== undefined ? data.critAt : current.critAt });
     if (t.warnAt !== null && t.critAt !== null && t.warnAt > t.critAt) throw new AppError('The warning level must not be above the critical level', 400);
