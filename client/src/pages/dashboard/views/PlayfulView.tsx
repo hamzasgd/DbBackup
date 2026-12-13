@@ -1,4 +1,6 @@
+import { useEffect, useRef } from 'react'
 import { Link } from 'react-router-dom'
+import { playSound } from '../../../lib/sounds'
 import { cn, formatBytes, formatDate } from '../../../lib/utils'
 import { useAuthStore } from '../../../store/auth.store'
 import { Mascot, type Mood } from '../../../components/layout/Mascot'
@@ -45,6 +47,15 @@ function mascot(o: Overview): { mood: Mood; note: string | null } {
   return { mood: 'happy', note: null }
 }
 
+/** Play a sound when the id changes to a new one while the page is open, never for what was already there */
+function useSoundOnNew(id: string | null, sound: 'cheer' | 'boop') {
+  const seen = useRef<string | null | undefined>(undefined)
+  useEffect(() => {
+    if (seen.current !== undefined && id && id !== seen.current) playSound(sound)
+    seen.current = id
+  }, [id, sound])
+}
+
 const MILESTONES: Record<number, string> = { 7: 'a whole week', 30: 'a whole month', 100: 'one hundred days', 365: 'a whole year' }
 
 /** Soft clay: Disky says how things are, and every database is a jar that empties as its backup ages */
@@ -57,6 +68,8 @@ export function PlayfulView({ o }: { o: Overview }) {
   const next = o.nextSchedule
   const firstName = user?.name?.trim().split(/\s+/)[0]
   const buddy = mascot(o)
+  useSoundOnNew(o.justFinished?.id ?? null, 'cheer')
+  useSoundOnNew(o.backups.find((b) => b.status === 'FAILED')?.id ?? null, 'boop')
   const streak = o.streak
 
   const tucked = safe === total

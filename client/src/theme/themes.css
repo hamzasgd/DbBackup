@@ -370,6 +370,9 @@ html[data-theme="blocks"] .theme-pick { border: 3px solid #111; }
 html[data-theme="blocks"] .theme-pick.is-on { box-shadow: 6px 6px 0 #2b4bff; border-color: #111; }
 
 /* The thumbnails use fixed colours: each shows its own theme, not the current one */
+.disky-color { width: 34px; height: 34px; border-radius: 50%; border: 3px solid var(--color-surface-solid); box-shadow: 0 0 0 2px var(--color-gray-200), inset 0 -5px 0 rgba(0, 0, 0, 0.14); transition: transform 0.18s cubic-bezier(0.3, 1.6, 0.5, 1); }
+.disky-color:hover { transform: translateY(-3px); }
+.disky-color.is-on { box-shadow: 0 0 0 3px var(--focus), inset 0 -5px 0 rgba(0, 0, 0, 0.14); }
 .theme-swatch { position: relative; display: block; aspect-ratio: 16 / 10; overflow: hidden; border-radius: 14px; }
 .theme-swatch i { position: absolute; display: block; }
 
