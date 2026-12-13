@@ -1,9 +1,10 @@
-import { Outlet } from 'react-router-dom'
+import { Outlet, useLocation } from 'react-router-dom'
 import { cn } from '../../lib/utils'
 import { useTheme } from '../../store/theme.store'
 import { MobileNav, RailNav } from './Sidebar'
 import { DockNav } from './DockNav'
 import { TabsNav } from './TabsNav'
+import { ErrorBoundary } from './ErrorBoundary'
 
 // Where the page content sits depends on where the theme puts its navigation
 const FRAME = {
@@ -15,6 +16,7 @@ const FRAME = {
 export function DashboardLayout() {
   const theme = useTheme()
   const frame = FRAME[theme]
+  const { pathname } = useLocation()
   return (
     <div className="min-h-screen">
       <MobileNav />
@@ -23,7 +25,9 @@ export function DashboardLayout() {
       {theme === 'blocks' && <TabsNav />}
       <main className={cn('min-w-0', frame.main)}>
         <div className={cn('mx-auto px-4 pb-10 pt-16 md:px-8', frame.inner)}>
-          <Outlet />
+          <ErrorBoundary resetKey={pathname}>
+            <Outlet />
+          </ErrorBoundary>
         </div>
       </main>
     </div>

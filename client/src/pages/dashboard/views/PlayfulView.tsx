@@ -1,10 +1,10 @@
 import { Link } from 'react-router-dom'
 import { cn, formatBytes, formatDate } from '../../../lib/utils'
 import { useAuthStore } from '../../../store/auth.store'
-import { Mascot } from '../../../components/layout/Mascot'
+import { Mascot, type Mood } from '../../../components/layout/Mascot'
 import { CountUp, Countdown, IssueText } from '../parts'
 import {
-  capital, countWord, describeEvent, issueSentence, lastLabel, shortDate, span, splitBytes, until,
+  ago, capital, countWord, describeEvent, issueSentence, lastLabel, shortDate, span, splitBytes, until,
   type Coverage, type Overview,
 } from '../useOverview'
 
@@ -24,6 +24,29 @@ function jarWord(c: Coverage): string {
   return 'all good'
 }
 
+/**
+ * How Disky feels, and the few words under it that say why. Worst news first:
+ * a database that is down outranks a failed backup, which outranks one in flight.
+ */
+function mascot(o: Overview): { mood: Mood; note: string | null } {
+  if (o.downCount > 0) return { mood: 'alarmed', note: o.downCount === 1 ? "One database isn't answering" : `${capital(countWord(o.downCount))} databases aren't answering` }
+  if (o.coverage.some((c) => c.latest?.status === 'FAILED')) return { mood: 'dizzy', note: 'Dizzy: a backup failed' }
+  if (o.worst === 'red') return { mood: 'alarmed', note: null }
+  if (o.running.length > 0) {
+    const b = o.running[0]
+    const name = b.connection?.name ?? b.dbName
+    const more = o.running.length - 1
+    return { mood: 'working', note: `Writing ${name}${b.status === 'RUNNING' && b.progress > 0 ? ` · ${Math.round(b.progress)}%` : ''}${more > 0 ? ` and ${countWord(more)} more` : ''}` }
+  }
+  if (o.worst === 'amber') return { mood: 'worried', note: null }
+  if (o.justFinished) return { mood: 'cheering', note: `Fresh backup of ${o.justFinished.connection?.name ?? o.justFinished.dbName}!` }
+  const hour = new Date(o.now).getHours()
+  if (hour >= 23 || hour < 6) return { mood: 'sleeping', note: 'Asleep. Nothing needs doing tonight.' }
+  return { mood: 'happy', note: null }
+}
+
+const MILESTONES: Record<number, string> = { 7: 'a whole week', 30: 'a whole month', 100: 'one hundred days', 365: 'a whole year' }
+
 /** Soft clay: Disky says how things are, and every database is a jar that empties as its backup ages */
 export function PlayfulView({ o }: { o: Overview }) {
   const user = useAuthStore((s) => s.user)
@@ -33,6 +56,8 @@ export function PlayfulView({ o }: { o: Overview }) {
   const vol = splitBytes(o.volume30)
   const next = o.nextSchedule
   const firstName = user?.name?.trim().split(/\s+/)[0]
+  const buddy = mascot(o)
+  const streak = o.streak
 
   const tucked = safe === total
     ? (total === 1 ? 'Your database is tucked in.' : `All ${countWord(total)} databases are tucked in.`)
@@ -47,7 +72,10 @@ export function PlayfulView({ o }: { o: Overview }) {
       </p>
 
       <div className="pf-hero">
-        <Mascot size={250} mood={o.worst === 'red' ? 'alarmed' : o.worst === 'amber' ? 'worried' : 'happy'} wave />
+        <div className="pf-buddy">
+          <Mascot size={250} mood={buddy.mood} wave />
+          {buddy.note && <p className={cn('pf-mood', `is-${buddy.mood}`)}>{buddy.note}</p>}
+        </div>
         <div className="pf-clay pf-say dash-in">
           <p className="pf-say-h">
             {tucked}{' '}
@@ -107,6 +135,32 @@ export function PlayfulView({ o }: { o: Overview }) {
             ? <><strong title={formatDate(next.nextRunAt)}><Countdown to={next.nextRunAt} short /></strong><span>until {next.connection?.name ?? next.name} gets its next backup</span></>
             : <><strong>No plans</strong><span>nothing is scheduled. <Link to="/schedules" className="underline">Add a schedule</Link></span></>}
         </div>
+        {streak && (
+          <div className={cn('pf-clay pf-st dash-in', streak.brokenAt && streak.days === 0 && 'is-hot')} style={{ animationDelay: '.04s' }}>
+            {streak.days >= 1 ? (
+              <>
+                <strong>
+                  <i className={cn('pf-flame', streak.days >= 30 && 'is-big')} aria-hidden />
+                  <CountUp value={streak.days} />{streak.open && '+'} day{streak.days === 1 ? '' : 's'}
+                </strong>
+                <span>
+                  without a failed backup{streak.open ? ', as far back as this page can see' : streak.brokenAt ? `, ${streak.run} in a row` : '. None has ever failed'}.
+                  {MILESTONES[streak.days] && <em className="pf-badge">{MILESTONES[streak.days]}!</em>}
+                </span>
+              </>
+            ) : streak.brokenAt ? (
+              <>
+                <strong>0 days</strong>
+                <span>since a backup failed, {ago(streak.brokenAt, o.now)}. The streak starts over with the next good day.</span>
+              </>
+            ) : (
+              <>
+                <strong><CountUp value={streak.run} /> in a row</strong>
+                <span>and not one failed backup so far. The day count starts tomorrow.</span>
+              </>
+            )}
+          </div>
+        )}
         <div className="pf-clay pf-st dash-in" style={{ animationDelay: '.08s' }}>
           <strong><CountUp value={vol.value} decimals={vol.decimals} /> {vol.unit}</strong>
           <span>safely put away {o.windowCut ? `in the latest ${o.backups.length} backups` : 'in the last 30 days'}</span>

@@ -1,7 +1,8 @@
 import { useMemo } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { ArrowLeft, AlertCircle, RefreshCw, Table2, HardDrive, Rows3, Key, Link2, Hash } from 'lucide-react'
+import { ArrowLeft, RefreshCw, Table2, HardDrive, Rows3, Key, Link2, Hash } from 'lucide-react'
+import { ErrorState } from '../../components/ui/ErrorState'
 import { connectionsApi } from '../../services/connections.service'
 import { cn, formatBytes } from '../../lib/utils'
 
@@ -69,23 +70,16 @@ export default function TableDetailsPage() {
       )}
 
       {isError && (
-        <div className="card flex flex-col items-center justify-center py-20 gap-3">
-          <AlertCircle className="h-10 w-10 text-red-400" />
-          <p className="text-sm font-medium text-gray-700">Failed to load table details</p>
-          <p className="text-xs text-gray-400 font-mono max-w-sm text-center">
-            {(error as { response?: { data?: { message?: string } } })?.response?.data?.message
-              ?? (error as Error)?.message
-              ?? 'Unknown error'}
-          </p>
-        </div>
+        <ErrorState
+          title="Failed to load table details"
+          message={(error as { response?: { data?: { message?: string } } })?.response?.data?.message
+            ?? (error as Error)?.message
+            ?? 'Unknown error'}
+        />
       )}
 
       {!isLoading && !isError && !table && (
-        <div className="card flex flex-col items-center justify-center py-20 gap-3">
-          <AlertCircle className="h-10 w-10 text-amber-400" />
-          <p className="text-sm font-medium text-gray-700">Table not found</p>
-          <p className="text-xs text-gray-400">The table may have been renamed or removed.</p>
-        </div>
+        <ErrorState tone="lost" title="Table not found" message="The table may have been renamed or removed." />
       )}
 
       {table && (

@@ -98,6 +98,17 @@ export interface Coverage {
   rank: number
 }
 
+export interface Streak {
+  /** Whole days since the last failed backup, or since the oldest finished backup on the page when none failed */
+  days: number
+  /** Completed backups in a row since that failure */
+  run: number
+  /** Nothing failed on the loaded page and older backups exist, so the real streak is at least this long */
+  open: boolean
+  /** When the streak was last broken, if that is on the page */
+  brokenAt: string | null
+}
+
 export interface DayBucket { t: number; size: number; ok: number; failed: number }
 export interface StoreUsage { label: string; usedBytes: number | null; totalBytes: number | null; percent: number }
 
@@ -274,6 +285,21 @@ export function useOverview() {
   const safeCount = coverage.filter((c) => c.safe).length
   const lastOkOverall = backups.find((b) => b.status === 'COMPLETED') ?? null
   const watched = connections.filter((c) => c.heartbeatEnabled)
+
+  /* how long since a backup last failed, as far back as the loaded page reaches */
+  const finished = backups.filter((b) => b.status === 'COMPLETED' || b.status === 'FAILED') // newest first
+  const firstFail = finished.findIndex((b) => b.status === 'FAILED')
+  const lastFail = firstFail === -1 ? null : finished[firstFail]
+  const streak: Streak | null = finished.length === 0 ? null : {
+    days: Math.max(0, Math.floor((now - new Date((lastFail ?? finished[finished.length - 1]).createdAt).getTime()) / DAY)),
+    run: firstFail === -1 ? finished.length : firstFail,
+    open: !lastFail && truncated,
+    brokenAt: lastFail?.createdAt ?? null,
+  }
+  // A good backup that landed in the last couple of minutes: worth a small cheer
+  const justFinished = lastOkOverall && now - new Date(lastOkOverall.completedAt ?? lastOkOverall.createdAt).getTime() < 2 * MIN
+    ? lastOkOverall
+    : null
   const downCount = coverage.filter((c) => c.down).length
 
   return {
@@ -285,6 +311,7 @@ export function useOverview() {
     daily, peakDay,
     activeSchedules, nextSchedule, nextProgress,
     coverage, safeCount, watched, downCount, lastOkOverall,
+    streak, justFinished,
     stores, fullestStore, threshold,
     monitorCounts, monitorTotal, monitorProblems,
     issues, worst,
