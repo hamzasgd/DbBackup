@@ -115,28 +115,37 @@ export function PlayfulView({ o }: { o: Overview }) {
         </div>
       </div>
 
-      <p className="pf-note">One jar per database. A jar is full right after a good backup and empties as that backup gets old.</p>
+      <p className="pf-note">One jar per database. A jar is full right after a good backup and empties as that backup gets old. While a backup runs, you can watch it pour in.</p>
       <div className="pf-jars">
-        {o.coverage.slice(0, 12).map((c, i) => (
-          <Link
-            key={c.conn.id}
-            to={`/connections/${c.conn.id}/info`}
-            className={cn('pf-clay pf-jar dash-in', `is-${c.health}`)}
-            style={{ animationDelay: `${i * 0.07}s` }}
-          >
-            <div className="pf-glass" role="img" aria-label={`${Math.round(c.freshness * 100)}% fresh`}>
-              {/* an empty jar is empty: no ripple left at the bottom */}
-              {c.freshness > 0.01 && (
-                <div className="pf-liq" style={{ '--h': `${Math.round(c.freshness * 100)}%`, '--c': LIQUID[c.health] } as React.CSSProperties}>
-                  <svg viewBox="0 0 200 14" preserveAspectRatio="none" aria-hidden><path d={WAVE} /></svg>
-                </div>
-              )}
-            </div>
-            <b>{c.conn.name}</b>
-            <span>{lastLabel(c, o).text}</span>
-            <em>{jarWord(c)}</em>
-          </Link>
-        ))}
+        {o.coverage.slice(0, 12).map((c, i) => {
+          // While a backup is being written the jar shows that backup arriving, not the age of the last one
+          const pouring = c.busy
+          const level = pouring ? Math.max(4, Math.round(c.latest?.progress ?? 0)) : Math.round(c.freshness * 100)
+          const topped = !pouring && o.justFinished?.connectionId === c.conn.id
+          return (
+            <Link
+              key={c.conn.id}
+              to={`/connections/${c.conn.id}/info`}
+              className={cn('pf-clay pf-jar dash-in', `is-${c.health}`, pouring && 'is-pouring', topped && 'is-topped')}
+              style={{ animationDelay: `${i * 0.07}s` }}
+            >
+              <div className="pf-glass" role="img" aria-label={pouring ? `Backup ${level}% written` : `${level}% fresh`}>
+                {pouring && <span className="pf-pour" />}
+                {/* an empty jar is empty: no ripple left at the bottom */}
+                {(pouring || c.freshness > 0.01) && (
+                  <div className="pf-liq" style={{ '--h': `${level}%`, '--c': pouring ? LIQUID.ok : LIQUID[c.health] } as React.CSSProperties}>
+                    <svg viewBox="0 0 200 14" preserveAspectRatio="none" aria-hidden><path d={WAVE} /></svg>
+                    <i /><i /><i />
+                  </div>
+                )}
+                {topped && <span className="pf-sparkle"><i /><i /><i /></span>}
+              </div>
+              <b>{c.conn.name}</b>
+              <span>{lastLabel(c, o).text}</span>
+              <em>{pouring && c.latest && c.latest.progress > 0 ? `filling up · ${level}%` : jarWord(c)}</em>
+            </Link>
+          )
+        })}
       </div>
       {o.coverage.length > 12 && (
         <p className="pf-note mt-4">Showing 12 of {o.coverage.length}, the ones that need you first. <Link to="/connections" className="underline">See them all</Link></p>
