@@ -4,6 +4,7 @@ import { queryClient } from './lib/queryClient'
 import { DashboardLayout } from './components/layout/DashboardLayout'
 import { ProtectedRoute } from './components/layout/ProtectedRoute'
 import { Toaster } from './components/ui/Toaster'
+import { ThemeBackdrop } from './components/layout/ThemeBackdrop'
 import LoginPage from './pages/auth/LoginPage'
 import TermsPage from './pages/auth/TermsPage'
 import RegisterPage from './pages/auth/RegisterPage'
@@ -26,6 +27,7 @@ import { AdminRoute } from './components/layout/AdminRoute'
 function App() {
   return (
     <QueryClientProvider client={queryClient}>
+      <ThemeBackdrop />
       <BrowserRouter>
         <Routes>
           <Route path="/login" element={<LoginPage />} />

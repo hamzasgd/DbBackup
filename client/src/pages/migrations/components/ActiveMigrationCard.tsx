@@ -18,7 +18,7 @@ export function ActiveMigrationCard({ m }: { m: Migration }) {
   const isStreamMode = rowsMigrated === -1 || /dump pipe|pgloader/i.test(currentTable ?? '')
 
   return (
-    <Card className="border-blue-200 bg-blue-50/40">
+    <Card className="border-brand-200 bg-brand-50/40">
       <CardContent className="pt-4 pb-4">
         <div className="flex items-start gap-4">
           <div className="mt-0.5"><MigrationStatusIcon status={m.status} /></div>
@@ -32,7 +32,7 @@ export function ActiveMigrationCard({ m }: { m: Migration }) {
 
             {currentTable && (
               <p className="text-xs text-gray-500 mt-1">
-                Currently migrating: <span className="font-mono text-blue-600">{currentTable}</span>
+                Currently migrating: <span className="font-mono text-brand-600">{currentTable}</span>
               </p>
             )}
 
@@ -51,11 +51,11 @@ export function ActiveMigrationCard({ m }: { m: Migration }) {
                   )}
                 </span>
               </div>
-              <div className="h-2 bg-blue-200 rounded-full overflow-hidden">
+              <div className="h-2 bg-brand-200 rounded-full overflow-hidden">
                 <div
                   className={cn(
                     'h-full rounded-full transition-all duration-700',
-                    isStreamMode ? 'bg-blue-400 animate-pulse w-full' : 'bg-blue-500'
+                    isStreamMode ? 'bg-brand-400 animate-pulse w-full' : 'bg-brand-500'
                   )}
                   style={isStreamMode ? undefined : { width: `${progress}%` }}
                 />

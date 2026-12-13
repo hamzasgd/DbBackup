@@ -15,6 +15,7 @@ import { formatDate } from '../../lib/utils'
 import { startRegistration } from '@simplewebauthn/browser'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { ConnectAgentHelper } from '../../components/mcp/ConnectAgentHelper'
+import { AppearanceTab } from './AppearanceTab'
 
 const passwordSchema = z.object({
   currentPassword: z.string().min(1, 'Current password is required'),
@@ -31,7 +32,7 @@ function Toggle({ checked, onChange, label }: { checked: boolean; onChange: (v: 
     <label className="flex items-center gap-3 cursor-pointer">
       <div
         onClick={() => onChange(!checked)}
-        className={`relative w-10 h-5 rounded-full transition-colors ${checked ? 'bg-blue-600' : 'bg-gray-300'}`}
+        className={`relative w-10 h-5 rounded-full transition-colors ${checked ? 'bg-brand-600' : 'bg-gray-300'}`}
       >
         <span className={`absolute top-0.5 left-0.5 w-4 h-4 bg-white rounded-full shadow transition-transform ${checked ? 'translate-x-5' : 'translate-x-0'}`} />
       </div>
@@ -209,7 +210,7 @@ function NotificationsTab() {
             <Input label="Webhook URL" type="password" placeholder="https://hooks.slack.com/services/..." {...field('slackWebhookUrl')} />
             <p className="text-xs text-gray-400">
               Create a webhook at{' '}
-              <a href="https://api.slack.com/apps" target="_blank" rel="noreferrer" className="text-blue-500 hover:underline">
+              <a href="https://api.slack.com/apps" target="_blank" rel="noreferrer" className="text-brand-500 hover:underline">
                 api.slack.com/apps
               </a>{' '}
               &rarr; Incoming Webhooks
@@ -235,7 +236,7 @@ function NotificationsTab() {
             <Input label="Topic" placeholder="my-dbbackup-alerts" {...field('ntfyTopic')} />
             <p className="text-xs text-gray-400">
               Install the{' '}
-              <a href="https://ntfy.sh" target="_blank" rel="noreferrer" className="text-blue-500 hover:underline">ntfy app</a>{' '}
+              <a href="https://ntfy.sh" target="_blank" rel="noreferrer" className="text-brand-500 hover:underline">ntfy app</a>{' '}
               and subscribe to this topic to receive push notifications.
             </p>
           </CardContent>
@@ -253,9 +254,9 @@ function NotificationsTab() {
             <Input label="Chat ID" placeholder="-1001234567890" {...field('telegramChatId')} />
             <p className="text-xs text-gray-400">
               Create a bot via{' '}
-              <a href="https://t.me/BotFather" target="_blank" rel="noreferrer" className="text-blue-500 hover:underline">@BotFather</a>{' '}
+              <a href="https://t.me/BotFather" target="_blank" rel="noreferrer" className="text-brand-500 hover:underline">@BotFather</a>{' '}
               and get your chat ID from{' '}
-              <a href="https://t.me/userinfobot" target="_blank" rel="noreferrer" className="text-blue-500 hover:underline">@userinfobot</a>.
+              <a href="https://t.me/userinfobot" target="_blank" rel="noreferrer" className="text-brand-500 hover:underline">@userinfobot</a>.
             </p>
           </CardContent>
         )}
@@ -284,7 +285,7 @@ function NotificationsTab() {
         {form.whatsappEnabled && (
           <CardContent className="space-y-4">
             <Input label="Phone Number ID" placeholder="123456789012345" {...field('whatsappPhoneNumberId')} />
-            <Input label="Access Token" type="password" placeholder="EAAG..." {...field('whatsappAccessToken')} />
+            <Input label="Access token" type="password" placeholder="EAAG..." {...field('whatsappAccessToken')} />
             <Input label="Recipient (your WhatsApp number)" placeholder="15551234567" {...field('whatsappRecipient')} />
             <p className="text-xs text-gray-400">
               Meta Business Suite &rarr; WhatsApp Manager &rarr; API Setup. Phone Number ID and token from there.
@@ -317,8 +318,8 @@ function UsageBar({ label, usage, threshold }: { label: string; usage: { usedByt
           {pct.toFixed(0)}% · {fmt(usage.usedBytes)}{usage.totalBytes ? ` / ${fmt(usage.totalBytes)}` : ''}
         </span>
       </div>
-      <div className="h-2 bg-gray-100 rounded-full overflow-hidden">
-        <div className={`h-full rounded-full ${over ? 'bg-red-500' : pct >= threshold - 10 ? 'bg-yellow-400' : 'bg-blue-500'}`} style={{ width: `${pct}%` }} />
+      <div className="h-1.5 bg-gray-100 overflow-hidden">
+        <div className={`h-full ${over ? 'bg-red-500' : pct >= threshold - 10 ? 'bg-amber-500' : 'bg-gray-800'}`} style={{ width: `${pct}%` }} />
       </div>
     </div>
   )
@@ -437,12 +438,12 @@ function StorageTab() {
     <div className="space-y-6">
       <StorageUsageCard />
       <Card>
-        <CardHeader><CardTitle><span className="flex items-center gap-2"><Cloud className="h-4 w-4" />Storage Provider</span></CardTitle></CardHeader>
+        <CardHeader><CardTitle><span className="flex items-center gap-2"><Cloud className="h-4 w-4" />Storage provider</span></CardTitle></CardHeader>
         <CardContent className="space-y-4">
           <div>
             <label className="text-sm font-medium text-gray-700">Provider</label>
             <select
-              className="mt-1 w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className="mt-1 w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500"
               value={form.provider}
               onChange={(e) => setForm(f => ({ ...f, provider: e.target.value as 'LOCAL' | 'S3' | 'GOOGLE_DRIVE' }))}
             >
@@ -459,7 +460,7 @@ function StorageTab() {
             </div>
           )}
 
-          <div className="border border-blue-100 bg-blue-50/50 rounded-lg p-4 space-y-3">
+          <div className="border border-brand-100 bg-brand-50/50 rounded-lg p-4 space-y-3">
             <Toggle
               checked={form.backupEncryptionEnabled}
               onChange={(v) => setForm(f => ({ ...f, backupEncryptionEnabled: v }))}
@@ -498,8 +499,8 @@ function StorageTab() {
                 <Input label="Region" placeholder="us-east-1" {...field('region')} />
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <Input label="Access Key ID" placeholder="AKIA..." {...field('accessKeyId')} />
-                <Input label="Secret Access Key" type="password" placeholder="&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;" {...field('secretAccessKey')} />
+                <Input label="Access key ID" placeholder="AKIA..." {...field('accessKeyId')} />
+                <Input label="Secret access key" type="password" placeholder="&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;" {...field('secretAccessKey')} />
               </div>
               <Input label="Endpoint URL (optional)" placeholder="https://nyc3.digitaloceanspaces.com" {...field('endpoint')} />
               <p className="text-xs text-gray-400 -mt-2">
@@ -585,7 +586,7 @@ function StorageTab() {
   )
 }
 
-type Tab = 'profile' | 'security' | 'notifications' | 'storage' | 'mcp'
+type Tab = 'profile' | 'appearance' | 'security' | 'notifications' | 'storage' | 'mcp'
 
 
 function SessionsTab() {
@@ -625,7 +626,7 @@ function SessionsTab() {
       <CardHeader>
         <CardTitle>
           <span className="flex items-center gap-2">
-            <Monitor className="h-4 w-4" />Active Sessions
+            <Monitor className="h-4 w-4" />Active sessions
             <span className="text-sm font-normal text-gray-400">({count})</span>
           </span>
         </CardTitle>
@@ -674,7 +675,7 @@ function SessionsTab() {
         open={revokeAllOpen}
         onClose={() => setRevokeAllOpen(false)}
         onConfirm={() => revokeAllMutation.mutate()}
-        title="Revoke All Sessions"
+        title="Revoke all sessions"
         description="This logs out every device, including the one you are using now. You will need to log in again."
         confirmLabel="Revoke all"
         variant="danger"
@@ -702,7 +703,7 @@ function PasswordLoginToggle() {
   })
 
   return (
-    <div className="border border-purple-100 bg-purple-50/50 rounded-lg p-4 space-y-2">
+    <div className="border border-gray-200 bg-gray-100 rounded-lg p-4 space-y-2">
       <Toggle
         checked={passkeyOnly}
         onChange={(v) => {
@@ -889,7 +890,7 @@ function McpTab() {
           </p>
 
           <div className="bg-gray-50 border border-gray-200 rounded-lg p-3 text-xs font-mono text-gray-600 space-y-1">
-            <div>Endpoint: <span className="font-bold">{endpoint}</span></div>
+            <div>Endpoint: <span className="font-semibold">{endpoint}</span></div>
             <div>Header: Authorization: Bearer dbbk_mcp_…</div>
             <div>Transport: Streamable HTTP (JSON-RPC 2.0)</div>
           </div>
@@ -928,7 +929,7 @@ function McpTab() {
                   type="number"
                   min={1}
                   placeholder="e.g. 100 — leave empty for unlimited"
-                  className="mt-1 w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  className="mt-1 w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500"
                   value={dailyCallLimit ?? ''}
                   onChange={(e) => setDailyCallLimit(e.target.value ? Number(e.target.value) : undefined)}
                 />
@@ -941,10 +942,10 @@ function McpTab() {
           </div>
 
           {rotatedKey && (
-            <div className="bg-blue-50 border border-blue-200 rounded-lg p-3 space-y-2">
-              <p className="text-sm font-medium text-blue-800">Key rotated! Copy the NEW key now (old key is dead):</p>
+            <div className="bg-brand-50 border border-brand-200 rounded-lg p-3 space-y-2">
+              <p className="text-sm font-medium text-brand-800">Key rotated! Copy the NEW key now (old key is dead):</p>
               <div className="flex gap-2 items-center">
-                <code className="flex-1 text-xs font-mono bg-white border rounded p-2 break-all">{rotatedKey}</code>
+                <code className="flex-1 text-xs font-mono bg-surface border rounded p-2 break-all">{rotatedKey}</code>
                 <Button variant="outline" size="sm" onClick={() => { navigator.clipboard.writeText(rotatedKey); toast.success('Copied') }}>
                   <Copy className="h-3.5 w-3.5" />
                 </Button>
@@ -954,10 +955,10 @@ function McpTab() {
           )}
 
           {createdKey && (
-            <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-3 space-y-2">
-              <p className="text-sm font-medium text-yellow-800">Copy this key now — it cannot be shown again:</p>
+            <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 space-y-2">
+              <p className="text-sm font-medium text-amber-800">Copy this key now — it cannot be shown again:</p>
               <div className="flex gap-2 items-center">
-                <code className="flex-1 text-xs font-mono bg-white border rounded p-2 break-all">{createdKey}</code>
+                <code className="flex-1 text-xs font-mono bg-surface border rounded p-2 break-all">{createdKey}</code>
                 <Button variant="outline" size="sm" onClick={() => { navigator.clipboard.writeText(createdKey); toast.success('Copied') }}>
                   <Copy className="h-3.5 w-3.5" />
                 </Button>
@@ -983,7 +984,7 @@ function McpTab() {
                     <span className="text-gray-400 ml-2">via {a.keyName}</span>
                   </p>
                   {/* Show every argument in full: the owner must see exactly what will run */}
-                  <pre className="text-xs text-gray-600 mt-1 whitespace-pre-wrap break-all font-mono bg-white/60 rounded p-1.5 max-h-48 overflow-auto">
+                  <pre className="text-xs text-gray-600 mt-1 whitespace-pre-wrap break-all font-mono bg-surface/60 rounded p-1.5 max-h-48 overflow-auto">
                     {JSON.stringify(a.args ?? {}, null, 2)}
                   </pre>
                 </div>
@@ -1015,14 +1016,14 @@ function McpTab() {
                   <span>{k.scopes.join(', ')}</span>
                   <span>created {formatDate(k.createdAt)}</span>
                   {k.lastUsedAt && <span>last used {formatDate(k.lastUsedAt)}</span>}
-                  {k.expiresAt && <span className="text-orange-500">expires {formatDate(k.expiresAt)}</span>}
+                  {k.expiresAt && <span className="text-amber-500">expires {formatDate(k.expiresAt)}</span>}
                 </p>
               </div>
               <div className="flex gap-1.5 shrink-0">
                 <Button
                   variant="outline"
                   size="sm"
-                  className="text-blue-600 hover:bg-blue-50"
+                  className="text-brand-600 hover:bg-brand-50"
                   onClick={() => rotateMutation.mutate(k.id)}
                   loading={rotateMutation.isPending && rotateMutation.variables === k.id}
                   title="Generate a new key — old one stops working immediately"
@@ -1049,6 +1050,7 @@ function McpTab() {
 
 const TABS: { id: Tab; label: string }[] = [
   { id: 'profile', label: 'Profile' },
+  { id: 'appearance', label: 'Appearance' },
   { id: 'security', label: 'Security' },
   { id: 'notifications', label: 'Notifications' },
   { id: 'storage', label: 'Storage' },
@@ -1065,22 +1067,21 @@ export default function SettingsPage() {
 
   const changePwMutation = useMutation({
     mutationFn: (data: { currentPassword: string; newPassword: string }) => authApi.changePassword(data),
-    onSuccess: () => { toast.success('Password changed successfully'); reset() },
+    onSuccess: () => { toast.success('Password changed'); reset() },
     onError: () => toast.error('Failed to change password'),
   })
 
   return (
     <div className="space-y-6 max-w-3xl">
       <div>
-        <h1 className="text-2xl font-bold text-gray-900">Settings</h1>
-        <p className="text-gray-500 mt-1">Manage your account and notification settings</p>
+        <h1 className="text-xl font-semibold tracking-tight text-gray-900">Settings</h1>
       </div>
 
       <div className="flex flex-wrap border-b border-gray-200 gap-4 sm:gap-6">
         {TABS.map((tab) => (
           <button key={tab.id} onClick={() => setActiveTab(tab.id)}
             className={`pb-3 text-sm font-medium capitalize border-b-2 transition-colors ${
-              activeTab === tab.id ? 'border-blue-600 text-blue-600' : 'border-transparent text-gray-500 hover:text-gray-700'
+              activeTab === tab.id ? 'border-brand-600 text-brand-600' : 'border-transparent text-gray-500 hover:text-gray-700'
             }`}>
             {tab.label}
           </button>
@@ -1091,15 +1092,12 @@ export default function SettingsPage() {
         <Card>
           <CardHeader><CardTitle><span className="flex items-center gap-2"><User className="h-4 w-4" />Profile</span></CardTitle></CardHeader>
           <CardContent className="space-y-4">
-            <div className="flex items-center gap-4">
-              <div className="bg-blue-100 rounded-full w-16 h-16 flex items-center justify-center">
-                <span className="text-blue-600 text-2xl font-bold">{user?.name?.charAt(0).toUpperCase()}</span>
-              </div>
-              <div>
-                <p className="font-semibold text-gray-900 text-lg">{user?.name}</p>
-                <p className="text-gray-500">{user?.email}</p>
-              </div>
-            </div>
+            <dl className="grid grid-cols-[6rem_1fr] gap-y-2 text-sm">
+              <dt className="text-gray-500">Name</dt>
+              <dd className="font-medium text-gray-900">{user?.name}</dd>
+              <dt className="text-gray-500">Email</dt>
+              <dd className="figure text-gray-900">{user?.email}</dd>
+            </dl>
             <div className="border-t pt-4 text-sm text-gray-500">
               <p>Your account details can be updated by contacting support.</p>
             </div>
@@ -1110,7 +1108,7 @@ export default function SettingsPage() {
       {activeTab === 'security' && (
         <div className="space-y-4">
         <Card>
-          <CardHeader><CardTitle><span className="flex items-center gap-2"><Lock className="h-4 w-4" />Change Password</span></CardTitle></CardHeader>
+          <CardHeader><CardTitle><span className="flex items-center gap-2"><Lock className="h-4 w-4" />Change password</span></CardTitle></CardHeader>
           <CardContent>
             <form onSubmit={handleSubmit((d) => changePwMutation.mutate(d))} className="space-y-4">
               <Input label="Current password" type="password" error={errors.currentPassword?.message} {...register('currentPassword')} />
@@ -1127,17 +1125,18 @@ export default function SettingsPage() {
 
       {activeTab === 'security' && (
         <>
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-gray-400 pt-2">Sign-in sessions</h3>
+          <h3 className="text-xs font-semibold text-gray-400 pt-2">Sign-in sessions</h3>
           <SessionsTab />
         </>
       )}
       {activeTab === 'security' && (
         <>
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-gray-400 pt-2">Passkeys</h3>
+          <h3 className="text-xs font-semibold text-gray-400 pt-2">Passkeys</h3>
           <PasskeysCard />
           <PasswordLoginToggle />
         </>
       )}
+      {activeTab === 'appearance' && <AppearanceTab />}
       {activeTab === 'notifications' && <NotificationsTab />}
       {activeTab === 'storage' && <StorageTab />}
       {activeTab === 'mcp' && <McpTab />}

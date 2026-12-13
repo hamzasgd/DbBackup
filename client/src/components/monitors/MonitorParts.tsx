@@ -296,7 +296,7 @@ export function MonitorHistoryModal({ m, title, onClose }: { m: MonitorView; tit
               <button
                 key={r}
                 onClick={() => setRange(r)}
-                className={cn('rounded-md px-2.5 py-1', range === r ? 'bg-gray-900 text-white' : 'text-gray-600 hover:bg-gray-50')}
+                className={cn('rounded-md px-2.5 py-1', range === r ? 'bg-ink text-on-ink' : 'text-gray-600 hover:bg-gray-50')}
               >
                 {r}
               </button>

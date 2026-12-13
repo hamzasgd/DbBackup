@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom'
-import { HardDrive, ArrowLeft } from 'lucide-react'
+import { ArrowLeft } from 'lucide-react'
 
 const SECTIONS: { title: string; body: string[] }[] = [
   {
@@ -62,23 +62,20 @@ const SECTIONS: { title: string; body: string[] }[] = [
 
 export default function TermsPage() {
   return (
-    <div className="min-h-screen bg-gray-50 py-10 px-4">
+    <div className="min-h-screen py-10 px-4">
       <div className="max-w-3xl mx-auto">
         <div className="flex items-center gap-3 mb-6">
           <Link to="/login" className="p-2 rounded-lg text-gray-400 hover:text-gray-700 hover:bg-gray-100">
             <ArrowLeft className="h-5 w-5" />
           </Link>
-          <div className="bg-blue-600 rounded-xl p-2">
-            <HardDrive className="h-5 w-5 text-white" />
-          </div>
           <div>
-            <h1 className="text-xl font-bold text-gray-900">Terms of Service & Disclaimer</h1>
-            <p className="text-xs text-gray-400">DbBackup — use at your own risk</p>
+            <h1 className="text-xl font-semibold text-gray-900">Terms of Service & Disclaimer</h1>
+            <p className="text-xs text-gray-500">DbBackup, use at your own risk</p>
           </div>
         </div>
 
-        <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-6 sm:p-8 space-y-6">
-          <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-4 text-sm text-yellow-800">
+        <div className="card p-6 sm:p-8 space-y-6">
+          <div className="bg-amber-50 border border-amber-200 rounded-lg p-4 text-sm text-amber-800">
             <strong>Short version:</strong> this software is provided "as is" with no warranty.
             The authors are not responsible for any data loss, corruption, leakage, or damage —
             including anything involving the security features. You are the operator of your own
@@ -95,7 +92,7 @@ export default function TermsPage() {
           ))}
 
           <div className="pt-4 border-t text-center">
-            <Link to="/register" className="text-blue-600 text-sm font-medium hover:underline">
+            <Link to="/register" className="text-brand-600 text-sm font-medium hover:underline">
               Back to registration
             </Link>
           </div>

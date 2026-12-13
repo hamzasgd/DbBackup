@@ -33,23 +33,18 @@ export function dbTypeLabel(type: string): string {
   return map[type] ?? type
 }
 
-export function dbTypeBadgeColor(type: string): string {
-  if (type === 'MONGODB') return 'bg-green-100 text-green-700'
-  if (type === 'REDIS') return 'bg-red-100 text-red-700'
-  const map: Record<string, string> = {
-    MYSQL: 'bg-orange-100 text-orange-700',
-    MARIADB: 'bg-blue-100 text-blue-700',
-    POSTGRESQL: 'bg-indigo-100 text-indigo-700',
-  }
-  return map[type] ?? 'bg-gray-100 text-gray-700'
-}
+/**
+ * Engine tags are all the same neutral outline. Colour in this app means state,
+ * and "Redis" in red next to a failed backup reads as a second failure.
+ */
+export const ENGINE_TAG = 'border border-gray-200 bg-surface text-gray-600 font-mono'
 
 export function statusBadgeColor(status: string): string {
   const map: Record<string, string> = {
-    PENDING: 'bg-yellow-100 text-yellow-700',
-    RUNNING: 'bg-blue-100 text-blue-700',
-    COMPLETED: 'bg-green-100 text-green-700',
-    FAILED: 'bg-red-100 text-red-700',
+    PENDING: 'bg-gray-100 text-gray-700',
+    RUNNING: 'bg-brand-100 text-brand-800',
+    COMPLETED: 'bg-green-100 text-green-800',
+    FAILED: 'bg-red-100 text-red-800',
   }
   return map[status] ?? 'bg-gray-100 text-gray-700'
 }

@@ -100,19 +100,19 @@ export function ConflictResolutionModal({ configId }: ConflictResolutionModalPro
     <>
       <div className="space-y-4">
         {conflicts.map((conflict) => (
-          <Card key={conflict.id} className="border-yellow-200 bg-yellow-50">
+          <Card key={conflict.id} className="border-amber-200 bg-amber-50">
             <CardContent className="p-4">
               <div className="flex items-start justify-between gap-4">
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2 mb-2">
-                    <AlertTriangle className="h-5 w-5 text-yellow-600 shrink-0" />
+                    <AlertTriangle className="h-5 w-5 text-amber-600 shrink-0" />
                     <h4 className="text-sm font-semibold text-gray-900">
                       Conflict in table: <span className="font-mono">{conflict.tableName}</span>
                     </h4>
                   </div>
                   <div className="space-y-1 text-sm">
                     <p className="text-gray-600">
-                      <span className="font-medium">Primary Key:</span>{' '}
+                      <span className="font-medium">Primary key:</span>{' '}
                       <span className="font-mono text-xs">{formatPrimaryKey(conflict.primaryKeyValues)}</span>
                     </p>
                     <p className="text-gray-600">
@@ -138,7 +138,7 @@ export function ConflictResolutionModal({ configId }: ConflictResolutionModalPro
       <Modal
         open={!!selectedConflict}
         onClose={() => setSelectedConflict(null)}
-        title="Resolve Conflict"
+        title="Resolve conflict"
       >
         {selectedConflict && (
           <div className="space-y-6">
@@ -150,7 +150,7 @@ export function ConflictResolutionModal({ configId }: ConflictResolutionModalPro
                 <span className="font-mono text-gray-900">{selectedConflict.tableName}</span>
               </div>
               <div>
-                <span className="font-medium text-gray-700">Primary Key:</span>{' '}
+                <span className="font-medium text-gray-700">Primary key:</span>{' '}
                 <span className="font-mono text-xs text-gray-900">
                   {formatPrimaryKey(selectedConflict.primaryKeyValues)}
                 </span>
@@ -162,13 +162,13 @@ export function ConflictResolutionModal({ configId }: ConflictResolutionModalPro
               {/* Source Data */}
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
-                  <h4 className="text-sm font-semibold text-gray-900">Source Data</h4>
+                  <h4 className="text-sm font-semibold text-gray-900">Source data</h4>
                   <div className="flex items-center gap-1 text-xs text-gray-500">
                     <Clock className="h-3 w-3" />
                     {formatTimestamp(selectedConflict.sourceModifiedAt)}
                   </div>
                 </div>
-                <div className="bg-blue-50 border border-blue-200 rounded-lg p-3 overflow-auto max-h-96">
+                <div className="bg-brand-50 border border-brand-200 rounded-lg p-3 overflow-auto max-h-96">
                   <pre className="text-xs font-mono text-gray-900 whitespace-pre-wrap break-words">
                     {formatData(selectedConflict.sourceData)}
                   </pre>
@@ -187,7 +187,7 @@ export function ConflictResolutionModal({ configId }: ConflictResolutionModalPro
               {/* Target Data */}
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
-                  <h4 className="text-sm font-semibold text-gray-900">Target Data</h4>
+                  <h4 className="text-sm font-semibold text-gray-900">Target data</h4>
                   <div className="flex items-center gap-1 text-xs text-gray-500">
                     <Clock className="h-3 w-3" />
                     {formatTimestamp(selectedConflict.targetModifiedAt)}

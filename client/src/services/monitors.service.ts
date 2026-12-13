@@ -112,7 +112,7 @@ export function formatSeconds(s: number): string {
 }
 
 export const LEVEL_STYLE: Record<MonitorLevel, { dot: string; text: string; label: string }> = {
-  OK: { dot: 'bg-emerald-500', text: 'text-emerald-600', label: 'OK' },
+  OK: { dot: 'bg-green-500', text: 'text-green-600', label: 'OK' },
   WARNING: { dot: 'bg-amber-500', text: 'text-amber-600', label: 'Warning' },
   CRITICAL: { dot: 'bg-red-500', text: 'text-red-600', label: 'Critical' },
   UNKNOWN: { dot: 'bg-gray-400', text: 'text-gray-500', label: 'Unknown' },

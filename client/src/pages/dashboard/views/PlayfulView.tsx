@@ -1,0 +1,174 @@
+import { Link } from 'react-router-dom'
+import { cn, formatBytes, formatDate } from '../../../lib/utils'
+import { useAuthStore } from '../../../store/auth.store'
+import { Mascot } from '../../../components/layout/Mascot'
+import { CountUp, Countdown, IssueText } from '../parts'
+import {
+  capital, countWord, describeEvent, issueSentence, lastLabel, shortDate, span, splitBytes, until,
+  type Coverage, type Overview,
+} from '../useOverview'
+
+const WAVE = 'M0,7 C25,0 25,14 50,7 S75,0 100,7 125,14 150,7 175,0 200,7 V14 H0Z'
+const LIQUID = { ok: '#5fe0b8', warn: '#ffd15c', bad: '#ff8fae' } as const
+
+function greeting(hour: number) {
+  return hour < 5 ? 'Up late' : hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening'
+}
+
+function jarWord(c: Coverage): string {
+  if (c.down) return 'not answering'
+  if (c.latest?.status === 'FAILED') return 'backup failed'
+  if (c.busy) return 'filling up'
+  if (c.overdue) return 'getting stale'
+  if (!c.lastOk) return 'still empty'
+  return 'all good'
+}
+
+/** Soft clay: Disky says how things are, and every database is a jar that empties as its backup ages */
+export function PlayfulView({ o }: { o: Overview }) {
+  const user = useAuthStore((s) => s.user)
+  const total = o.coverage.length
+  const safe = o.safeCount
+  const top = o.issues[0]
+  const vol = splitBytes(o.volume30)
+  const next = o.nextSchedule
+  const firstName = user?.name?.trim().split(/\s+/)[0]
+
+  const tucked = safe === total
+    ? (total === 1 ? 'Your database is tucked in.' : `All ${countWord(total)} databases are tucked in.`)
+    : safe === 0
+      ? (total === 1 ? "Your database isn't tucked in yet." : 'No database is tucked in yet.')
+      : `${capital(countWord(safe))} ${safe === 1 ? 'database is' : 'databases are'} tucked in.`
+
+  return (
+    <div>
+      <p className="pf-hello dash-in">
+        {greeting(new Date(o.now).getHours())}{firstName ? `, ${firstName}` : ''}. {o.last30.length} backup{o.last30.length === 1 ? '' : 's'} {o.windowCut ? 'on the books' : 'this month'}
+      </p>
+
+      <div className="pf-hero">
+        <Mascot size={250} mood={o.worst === 'red' ? 'alarmed' : o.worst === 'amber' ? 'worried' : 'happy'} wave />
+        <div className="pf-clay pf-say dash-in">
+          <p className="pf-say-h">
+            {tucked}{' '}
+            {top ? <em><IssueText issue={top} />.</em> : <em className="is-calm">Nothing needs you.</em>}
+          </p>
+          <p className="pf-say-p">
+            {top
+              ? <>{top.detail ? `${capital(top.detail)}.` : 'Worth a look when you have a minute.'}{o.issues.length > 1 && ` ${capital(countWord(o.issues.length - 1))} more thing${o.issues.length === 2 ? '' : 's'} below.`}</>
+              : <>
+                  {o.lastOkOverall ? `The newest backup is ${span(o.now - new Date(o.lastOkOverall.createdAt).getTime())} old` : 'No backups yet'}
+                  {next?.nextRunAt ? `, and the next one starts ${until(next.nextRunAt, o.now)}.` : ', and nothing is scheduled.'}
+                </>}
+          </p>
+          {top
+            ? <Link to={top.to} className="btn btn-primary btn-lg">{top.name ? `Check on ${top.name}` : `Open ${top.action.toLowerCase()}`}</Link>
+            : <Link to="/backups" className="btn btn-primary btn-lg">Make a backup now</Link>}
+          {o.issues.length > 1 && (
+            <div className="pf-chips">
+              {o.issues.slice(1, 5).map((i) => (
+                <Link key={i.key} to={i.to} title={i.detail} className={cn('pf-chip', i.level === 'amber' && 'is-amber')}>{issueSentence(i)}</Link>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      <p className="pf-note">One jar per database. A jar is full right after a good backup and empties as that backup gets old.</p>
+      <div className="pf-jars">
+        {o.coverage.slice(0, 12).map((c, i) => (
+          <Link
+            key={c.conn.id}
+            to={`/connections/${c.conn.id}/info`}
+            className={cn('pf-clay pf-jar dash-in', `is-${c.health}`)}
+            style={{ animationDelay: `${i * 0.07}s` }}
+          >
+            <div className="pf-glass" role="img" aria-label={`${Math.round(c.freshness * 100)}% fresh`}>
+              {/* an empty jar is empty: no ripple left at the bottom */}
+              {c.freshness > 0.01 && (
+                <div className="pf-liq" style={{ '--h': `${Math.round(c.freshness * 100)}%`, '--c': LIQUID[c.health] } as React.CSSProperties}>
+                  <svg viewBox="0 0 200 14" preserveAspectRatio="none" aria-hidden><path d={WAVE} /></svg>
+                </div>
+              )}
+            </div>
+            <b>{c.conn.name}</b>
+            <span>{lastLabel(c, o).text}</span>
+            <em>{jarWord(c)}</em>
+          </Link>
+        ))}
+      </div>
+      {o.coverage.length > 12 && (
+        <p className="pf-note mt-4">Showing 12 of {o.coverage.length}, the ones that need you first. <Link to="/connections" className="underline">See them all</Link></p>
+      )}
+
+      <div className="pf-stats">
+        <div className="pf-clay pf-st dash-in">
+          {next?.nextRunAt
+            ? <><strong title={formatDate(next.nextRunAt)}><Countdown to={next.nextRunAt} short /></strong><span>until {next.connection?.name ?? next.name} gets its next backup</span></>
+            : <><strong>No plans</strong><span>nothing is scheduled. <Link to="/schedules" className="underline">Add a schedule</Link></span></>}
+        </div>
+        <div className="pf-clay pf-st dash-in" style={{ animationDelay: '.08s' }}>
+          <strong><CountUp value={vol.value} decimals={vol.decimals} /> {vol.unit}</strong>
+          <span>safely put away {o.windowCut ? `in the latest ${o.backups.length} backups` : 'in the last 30 days'}</span>
+        </div>
+        {o.successRate !== null && (
+          <div className={cn('pf-clay pf-st dash-in', o.failed30.length > 0 && 'is-hot')} style={{ animationDelay: '.16s' }}>
+            <strong><CountUp value={o.successRate} />%</strong>
+            <span>{o.failed30.length > 0 ? `of backups went through. ${capital(countWord(o.failed30.length))} didn't.` : `of backups went through, all ${o.finished30} of them`}</span>
+          </div>
+        )}
+        {o.fullestStore && (
+          <div className={cn('pf-clay pf-st dash-in', o.fullestStore.percent >= o.threshold && 'is-hot')} style={{ animationDelay: '.24s' }}>
+            <strong><CountUp value={Math.min(100, o.fullestStore.percent)} />%</strong>
+            <span>of {o.fullestStore.label.toLowerCase()} is full.{o.fullestStore.percent >= o.threshold && ' Time to tidy up.'}</span>
+          </div>
+        )}
+      </div>
+
+      <div className="pf-lower">
+        <div className="pf-clay pf-panel dash-in">
+          <h2>How much went in each day<small>biggest day {formatBytes(o.peakDay)}</small></h2>
+          <div className="pf-bars" role="img" aria-label="Data backed up per day">
+            {o.daily.map((d, i) => (
+              <i
+                key={d.t}
+                className={cn(d.failed > 0 ? 'is-failed' : d.size === 0 && 'is-empty')}
+                title={`${shortDate(d.t)}: ${d.ok} completed, ${d.failed} failed${d.size ? `, ${formatBytes(d.size)}` : ''}`}
+                style={{ height: `${o.peakDay > 0 ? (d.size / o.peakDay) * 100 : 0}%`, animationDelay: `${i * 0.025}s` }}
+              />
+            ))}
+          </div>
+          <div className="pf-axis"><span>{shortDate(o.daily[0].t)}</span><span>pink = a backup failed that day</span><span>today</span></div>
+
+          {o.stores.length > 0 && <h2 className="mt-7">Shelf space<small>alert at {o.threshold}% · <Link to="/settings" className="underline">manage</Link></small></h2>}
+          {o.stores.map((s) => {
+            const pct = Math.min(100, s.percent)
+            return (
+              <div key={s.label} className={cn('pf-meter', pct >= o.threshold && 'is-hot')}>
+                <div><span>{s.label}</span><span>{s.usedBytes != null ? formatBytes(s.usedBytes) : '?'}{s.totalBytes ? ` of ${formatBytes(s.totalBytes)}` : ''} · {pct.toFixed(0)}%</span></div>
+                <p><i style={{ width: `${pct}%` }} /></p>
+              </div>
+            )
+          })}
+        </div>
+
+        <div className="pf-clay pf-panel dash-in" style={{ animationDelay: '.08s' }}>
+          <h2>Lately<small><Link to="/audit" className="underline">full log</Link></small></h2>
+          {!o.auditLoading && o.events.length === 0 && <p className="mt-3 text-sm text-gray-500">Nothing has happened yet.</p>}
+          <ul className="pf-feed">
+            {o.events.slice(0, 8).map((e) => {
+              const d = describeEvent(e)
+              return (
+                <li key={e.id} className={cn(d.tone !== 'plain' && `is-${d.tone}`)}>
+                  <i />
+                  <span>{d.text}{d.subject && <small> · {d.subject}</small>}</span>
+                  <time dateTime={e.createdAt} title={formatDate(e.createdAt)}>{span(o.now - new Date(e.createdAt).getTime())} ago</time>
+                </li>
+              )
+            })}
+          </ul>
+        </div>
+      </div>
+    </div>
+  )
+}

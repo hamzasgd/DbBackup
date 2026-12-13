@@ -127,16 +127,16 @@ export function BackupLiveProgress({ backup, live, freshness }: { backup: Backup
       <div className="h-1.5 bg-gray-200 rounded-full overflow-hidden">
         {determinate ? (
           <div
-            className="h-full bg-blue-500 rounded-full transition-all duration-500"
+            className="h-full bg-brand-500 rounded-full transition-all duration-500"
             style={{ width: `${pct}%` }}
           />
         ) : overEstimate ? (
-          <div className="h-full w-[90%] bg-blue-500 rounded-full animate-pulse" />
+          <div className="h-full w-[90%] bg-brand-500 rounded-full animate-pulse" />
         ) : (
-          <div className="h-full w-full bg-blue-400 rounded-full animate-pulse" />
+          <div className="h-full w-full bg-brand-400 rounded-full animate-pulse" />
         )}
       </div>
-      <p className="text-[11px] text-gray-400">
+      <p className="text-xs text-gray-400">
         {elapsedMs !== null && <>Running {fmtDuration(elapsedMs)}</>}
         {!stale && rate !== null && <> · {formatBytes(rate)}/s</>}
         {!stale && etaMs !== null && <> · ~{fmtDuration(etaMs)} left</>}
@@ -145,18 +145,18 @@ export function BackupLiveProgress({ backup, live, freshness }: { backup: Backup
         {overEstimate && <> · already bigger than the last backup ({formatBytes(live.expectedBytes!)})</>}
       </p>
       {offline ? (
-        <p className="flex items-start gap-1 text-[11px] text-gray-500">
+        <p className="flex items-start gap-1 text-xs text-gray-500">
           <AlertTriangle className="h-3 w-3 mt-px shrink-0" />
           Can&apos;t reach the server since {fmtClock(freshness.offlineSince!)}. These numbers may be out of date.
         </p>
       ) : lost ? (
-        <p className="flex items-start gap-1 text-[11px] text-red-600">
+        <p className="flex items-start gap-1 text-xs text-red-600">
           <AlertTriangle className="h-3 w-3 mt-px shrink-0" />
           No update since {lastUpdate} ({fmtDuration(silentMs)} ago). The app probably stopped or restarted;
           this backup will be marked failed.
         </p>
       ) : noDataMs > NO_DATA_WARN_MS ? (
-        <p className="flex items-start gap-1 text-[11px] text-amber-600">
+        <p className="flex items-start gap-1 text-xs text-amber-600">
           <AlertTriangle className="h-3 w-3 mt-px shrink-0" />
           No new data for {fmtDuration(noDataMs)}. The database may be busy, locked, or the dump may be stuck.
         </p>

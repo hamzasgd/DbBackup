@@ -91,7 +91,7 @@ export function ConnectAgentHelper({ endpoint, token, name = 'dbbackup', placeho
             key={a.id}
             onClick={() => setAgentId(a.id)}
             className={`px-3 py-1.5 rounded-full text-xs font-medium border transition-colors ${
-              agentId === a.id ? 'bg-gray-900 text-white border-gray-900' : 'bg-white text-gray-600 border-gray-200 hover:border-gray-300'
+              agentId === a.id ? 'bg-ink text-on-ink border-ink' : 'bg-surface text-gray-600 border-gray-200 hover:border-gray-300'
             }`}
           >
             {a.label}
@@ -100,7 +100,7 @@ export function ConnectAgentHelper({ endpoint, token, name = 'dbbackup', placeho
       </div>
       <p className="text-xs text-gray-400">{agent.file}</p>
       <div className="flex gap-2 items-start">
-        <pre className="flex-1 text-xs font-mono bg-gray-900 text-gray-100 rounded-lg p-3 overflow-x-auto">{snippet}</pre>
+        <pre className="flex-1 text-xs font-mono bg-code text-code-fg rounded-lg p-3 overflow-x-auto">{snippet}</pre>
         <Button variant="outline" size="sm" onClick={() => { navigator.clipboard.writeText(snippet); toast.success('Config copied') }}>
           <Copy className="h-3.5 w-3.5" />
         </Button>

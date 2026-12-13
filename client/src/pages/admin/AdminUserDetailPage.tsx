@@ -13,7 +13,7 @@ import { Select } from '../../components/ui/Select'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { TableSkeleton, StatCardSkeleton } from '../../components/ui/Skeleton'
 import { StatCard } from '../../components/ui/StatCard'
-import { formatBytes, formatDate } from '../../lib/utils'
+import { formatBytes, formatDate, statusBadgeColor } from '../../lib/utils'
 import { toast } from '../../store/toast.store'
 import { useAuthStore } from '../../store/auth.store'
 
@@ -50,12 +50,12 @@ export default function AdminUserDetailPage() {
       <div className="flex items-start justify-between gap-4">
         <div className="min-w-0">
           <Link to="/admin" className="inline-flex items-center gap-1 text-sm text-gray-500 hover:text-gray-900 mb-1">
-            <ArrowLeft className="h-4 w-4" />Super Admin
+            <ArrowLeft className="h-4 w-4" />Super admin
           </Link>
-          <h1 className="text-2xl font-bold text-gray-900 flex items-center gap-2 flex-wrap">
-            <ShieldCheck className="h-6 w-6 text-violet-500 shrink-0" />
+          <h1 className="text-xl font-semibold tracking-tight text-gray-900 flex items-center gap-2 flex-wrap">
+            <ShieldCheck className="h-6 w-6 text-gray-500 shrink-0" />
             <span className="truncate">{data?.user.name ?? '…'}</span>
-            {data?.user.role === 'ADMIN' && <Badge className="bg-violet-100 text-violet-700">Admin</Badge>}
+            {data?.user.role === 'ADMIN' && <Badge className="bg-gray-100 text-gray-700">Admin</Badge>}
             {data && !data.user.isActive && <Badge className="bg-red-100 text-red-700">Suspended</Badge>}
           </h1>
           <p className="text-gray-500 mt-0.5 truncate">{data?.user.email}</p>
@@ -87,15 +87,15 @@ export default function AdminUserDetailPage() {
               icon={HardDrive}
               label="Storage used"
               value={formatBytes(data.quota.usedBytes)}
-              tone={data.quota.percent != null && data.quota.percent >= 80 ? 'amber' : 'green'}
+              tone={data.quota.percent != null && data.quota.percent >= 80 ? 'amber' : 'neutral'}
               sub={data.quota.percent != null
                 ? `${data.quota.percent}% of ${formatBytes(data.quota.quotaBytes ?? 0)} quota`
                 : 'no quota (unlimited)'}
             />
-            <StatCard icon={Database} label="Connections" value={data.connections.length} tone="violet" />
-            <StatCard icon={HardDrive} label="Backups (latest shown)" value={data.backups.length} tone="blue" sub={`latest 20 of all time`} />
-            <StatCard icon={Clock} label="Schedules" value={data.schedules} tone="blue" />
-            <StatCard icon={Bot} label="MCP keys" value={data.mcpKeys.filter((k) => !k.revokedAt).length} tone="violet" sub={`${data.mcpKeys.length} total`} />
+            <StatCard icon={Database} label="Connections" value={data.connections.length} />
+            <StatCard icon={HardDrive} label="Backups (latest shown)" value={data.backups.length} sub={`latest 20 of all time`} />
+            <StatCard icon={Clock} label="Schedules" value={data.schedules} />
+            <StatCard icon={Bot} label="MCP keys" value={data.mcpKeys.filter((k) => !k.revokedAt).length} sub={`${data.mcpKeys.length} total`} />
           </div>
 
           {/* Profile line */}
@@ -141,7 +141,7 @@ export default function AdminUserDetailPage() {
                 <div className="overflow-x-auto">
                   <table className="w-full text-sm">
                     <thead>
-                      <tr className="text-left text-xs text-gray-400 uppercase border-b border-gray-100">
+                      <tr className="text-left text-xs text-gray-400 border-b border-gray-100">
                         <th className="px-6 py-3 font-medium">Name</th>
                         <th className="px-6 py-3 font-medium">Type</th>
                         <th className="px-6 py-3 font-medium">Host</th>
@@ -180,7 +180,7 @@ export default function AdminUserDetailPage() {
                 <div className="overflow-x-auto">
                   <table className="w-full text-sm">
                     <thead>
-                      <tr className="text-left text-xs text-gray-400 uppercase border-b border-gray-100">
+                      <tr className="text-left text-xs text-gray-400 border-b border-gray-100">
                         <th className="px-6 py-3 font-medium">File</th>
                         <th className="px-6 py-3 font-medium">Database</th>
                         <th className="px-6 py-3 font-medium">Status</th>
@@ -194,7 +194,7 @@ export default function AdminUserDetailPage() {
                           <td className="px-6 py-3 text-gray-900 font-mono text-xs">{b.fileName}</td>
                           <td className="px-6 py-3 text-gray-600">{b.dbName}</td>
                           <td className="px-6 py-3">
-                            <Badge className={b.status === 'COMPLETED' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}>{b.status}</Badge>
+                            <Badge className={statusBadgeColor(b.status)}>{b.status.toLowerCase()}</Badge>
                           </td>
                           <td className="px-6 py-3 text-gray-600 tabular-nums">{formatBytes(Number(b.fileSize))}</td>
                           <td className="px-6 py-3 text-gray-500 whitespace-nowrap">{formatDate(b.createdAt)}</td>
@@ -317,7 +317,7 @@ function QuotaEditor({ userId, usedBytes, quotaBytes, percent }: {
       <CardContent>
         <div className="h-2 bg-gray-100 rounded-full overflow-hidden mb-3">
           <div
-            className={`h-full rounded-full ${percent != null && percent >= 80 ? 'bg-red-500' : percent != null && percent >= 70 ? 'bg-amber-400' : 'bg-emerald-500'}`}
+            className={`h-full rounded-full ${percent != null && percent >= 80 ? 'bg-red-500' : percent != null && percent >= 70 ? 'bg-amber-400' : 'bg-green-500'}`}
             style={{ width: `${Math.min(100, percent ?? 0)}%` }}
           />
         </div>
@@ -330,7 +330,7 @@ function QuotaEditor({ userId, usedBytes, quotaBytes, percent }: {
             <Button variant="outline" size="sm" loading={mutation.isPending} onClick={() => mutation.mutate(null)}>Unlimit</Button>
           )}
         </div>
-        <p className="text-[11px] text-gray-400 mt-2">New backups are blocked once used storage reaches the quota. Unlimit removes the cap entirely.</p>
+        <p className="text-xs text-gray-400 mt-2">New backups are blocked once used storage reaches the quota. Unlimit removes the cap entirely.</p>
       </CardContent>
     </Card>
   )
@@ -386,7 +386,7 @@ function ConnectionLimitEditor({ userId, used, limit }: {
             <Button variant="outline" size="sm" loading={mutation.isPending} onClick={() => mutation.mutate(null)}>Unlimit</Button>
           )}
         </div>
-        <p className="text-[11px] text-gray-400 mt-2">New connections (including config-bundle imports) are blocked once the count reaches the limit.</p>
+        <p className="text-xs text-gray-400 mt-2">New connections (including config-bundle imports) are blocked once the count reaches the limit.</p>
       </CardContent>
     </Card>
   )
@@ -453,7 +453,7 @@ function RetentionLimitEditor({ userId, current }: {
             Save
           </Button>
         </div>
-        <p className="text-[11px] text-gray-400 mt-2">Schedules may not keep backups longer than this; existing schedules are clamped at the next sweep. Bundle imports with longer retentions are rejected.</p>
+        <p className="text-xs text-gray-400 mt-2">Schedules may not keep backups longer than this; existing schedules are clamped at the next sweep. Bundle imports with longer retentions are rejected.</p>
       </CardContent>
     </Card>
   )

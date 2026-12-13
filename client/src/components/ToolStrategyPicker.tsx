@@ -45,7 +45,7 @@ export function ToolStrategyPicker({ value, onChange, connection, action }: {
           key={o.value}
           className={cn(
             'flex items-start gap-2.5 rounded-lg border px-3 py-2 cursor-pointer text-sm',
-            value === o.value ? 'border-blue-400 bg-blue-50/60' : 'border-gray-200 hover:border-gray-300',
+            value === o.value ? 'border-brand-400 bg-brand-50/60' : 'border-gray-200 hover:border-gray-300',
           )}
         >
           <input

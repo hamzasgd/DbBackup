@@ -230,7 +230,7 @@ export function LifecycleControls({ configId, status }: LifecycleControlsProps) 
       <Modal
         open={activationModalOpen}
         onClose={() => setActivationModalOpen(false)}
-        title="Activate Sync Configuration"
+        title="Activate sync configuration"
       >
         <div className="space-y-4">
           <p className="text-sm text-gray-600">
@@ -298,7 +298,7 @@ export function LifecycleControls({ configId, status }: LifecycleControlsProps) 
         open={stopDialogOpen}
         onClose={() => setStopDialogOpen(false)}
         onConfirm={handleStopConfirm}
-        title="Stop Sync Configuration"
+        title="Stop sync configuration"
         description={
           <>
             Stopping this sync configuration will remove all sync state and history.

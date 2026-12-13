@@ -64,7 +64,7 @@ export function ProgressIndicator({ configId, status, mini = false }: ProgressIn
           <div
             className={cn(
               'h-1.5 rounded-full transition-all duration-300',
-              status === 'FAILED' ? 'bg-red-500' : 'bg-blue-500'
+              status === 'FAILED' ? 'bg-red-500' : 'bg-brand-500'
             )}
             style={{ width: `${percentage}%` }}
           />
@@ -75,10 +75,10 @@ export function ProgressIndicator({ configId, status, mini = false }: ProgressIn
 
   // Full mode for detail page
   return (
-    <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-6 space-y-4">
+    <div className="card p-6 space-y-4">
       {/* Header */}
       <div className="flex items-center justify-between">
-        <h3 className="text-base font-semibold text-gray-900">Sync Progress</h3>
+        <h3 className="text-base font-semibold text-gray-900">Sync progress</h3>
         {status === 'COMPLETED' && (
           <div className="flex items-center gap-2 text-green-600">
             <CheckCircle className="h-5 w-5" />
@@ -105,7 +105,7 @@ export function ProgressIndicator({ configId, status, mini = false }: ProgressIn
               'h-2.5 rounded-full transition-all duration-300',
               status === 'FAILED' ? 'bg-red-500' : 
               status === 'COMPLETED' ? 'bg-green-500' : 
-              'bg-blue-500'
+              'bg-brand-500'
             )}
             style={{ width: `${percentage}%` }}
           />
@@ -114,8 +114,8 @@ export function ProgressIndicator({ configId, status, mini = false }: ProgressIn
 
       {/* Current Table */}
       {currentTable && (
-        <div className="flex items-center gap-3 p-3 bg-blue-50 rounded-lg">
-          <Database className="h-5 w-5 text-blue-600 flex-shrink-0" />
+        <div className="flex items-center gap-3 p-3 bg-brand-50 rounded-lg">
+          <Database className="h-5 w-5 text-brand-600 flex-shrink-0" />
           <div className="min-w-0 flex-1">
             <p className="text-sm font-medium text-gray-900">Current Table</p>
             <p className="text-sm text-gray-600 truncate">{currentTable}</p>

@@ -14,7 +14,7 @@ export function Sparkline({ points, warnAt, critAt, className }: {
   const top = Math.max(...vals, 1)
   const path = linePath(points, (i) => (i / (points.length - 1)) * w, (v) => h - 2 - (v / top) * (h - 4))
   const last = vals[vals.length - 1]
-  const stroke = critAt != null && last >= critAt ? '#ef4444' : warnAt != null && last >= warnAt ? '#f59e0b' : '#3b82f6'
+  const stroke = critAt != null && last >= critAt ? 'var(--color-red-500)' : warnAt != null && last >= warnAt ? 'var(--color-amber-500)' : 'var(--color-brand-600)'
   return (
     <svg viewBox={`0 0 ${w} ${h}`} className={cn('h-6 w-24', className)} preserveAspectRatio="none" aria-hidden>
       <path d={path} fill="none" stroke={stroke} strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
@@ -80,29 +80,29 @@ export function LineChart({ points, warnAt, critAt, format, height = 220 }: {
       >
         {ticks.map((t) => (
           <g key={t}>
-            <line x1={pad.l} x2={w - pad.r} y1={y(t)} y2={y(t)} stroke="#f3f4f6" />
-            <text x={pad.l - 6} y={y(t) + 4} textAnchor="end" fontSize={10} fill="#9ca3af">{format(t)}</text>
+            <line x1={pad.l} x2={w - pad.r} y1={y(t)} y2={y(t)} stroke="var(--color-gray-100)" />
+            <text x={pad.l - 6} y={y(t) + 4} textAnchor="end" fontSize={10} fill="var(--color-gray-500)">{format(t)}</text>
           </g>
         ))}
         {warnAt != null && warnAt <= top && (
-          <line x1={pad.l} x2={w - pad.r} y1={y(warnAt)} y2={y(warnAt)} stroke="#f59e0b" strokeDasharray="4 4" vectorEffect="non-scaling-stroke" />
+          <line x1={pad.l} x2={w - pad.r} y1={y(warnAt)} y2={y(warnAt)} stroke="var(--color-amber-500)" strokeDasharray="4 4" vectorEffect="non-scaling-stroke" />
         )}
         {critAt != null && critAt <= top && (
-          <line x1={pad.l} x2={w - pad.r} y1={y(critAt)} y2={y(critAt)} stroke="#ef4444" strokeDasharray="4 4" vectorEffect="non-scaling-stroke" />
+          <line x1={pad.l} x2={w - pad.r} y1={y(critAt)} y2={y(critAt)} stroke="var(--color-red-500)" strokeDasharray="4 4" vectorEffect="non-scaling-stroke" />
         )}
-        {band && <path d={band} fill="#3b82f6" opacity={0.08} />}
-        <path d={linePath(points, x, y)} fill="none" stroke="#3b82f6" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
+        {band && <path d={band} fill="var(--color-brand-600)" opacity={0.08} />}
+        <path d={linePath(points, x, y)} fill="none" stroke="var(--color-brand-600)" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
         {hp && hp.value !== null && (
           <>
-            <line x1={x(hover!)} x2={x(hover!)} y1={pad.t} y2={h - pad.b} stroke="#d1d5db" vectorEffect="non-scaling-stroke" />
-            <circle cx={x(hover!)} cy={y(hp.value)} r={3} fill="#3b82f6" />
+            <line x1={x(hover!)} x2={x(hover!)} y1={pad.t} y2={h - pad.b} stroke="var(--color-gray-300)" vectorEffect="non-scaling-stroke" />
+            <circle cx={x(hover!)} cy={y(hp.value)} r={3} fill="var(--color-brand-600)" />
           </>
         )}
-        <text x={pad.l} y={h - 6} fontSize={10} fill="#9ca3af">{when(first)}</text>
-        <text x={w - pad.r} y={h - 6} fontSize={10} fill="#9ca3af" textAnchor="end">{when(last)}</text>
+        <text x={pad.l} y={h - 6} fontSize={10} fill="var(--color-gray-500)">{when(first)}</text>
+        <text x={w - pad.r} y={h - 6} fontSize={10} fill="var(--color-gray-500)" textAnchor="end">{when(last)}</text>
       </svg>
       {hp && (
-        <div className="absolute top-1 right-2 rounded-md border border-gray-200 bg-white/95 px-2 py-1 text-xs text-gray-700 shadow-sm">
+        <div className="absolute top-1 right-2 rounded-md border border-gray-200 bg-surface-solid px-2 py-1 text-xs text-gray-700 figure">
           <span className="font-medium">{format(hp.value)}</span>
           {hp.max != null && hp.min != null && hp.max !== hp.min && <span className="text-gray-400"> ({format(hp.min)}–{format(hp.max)})</span>}
           <span className="ml-2 text-gray-400">{new Date(hp.at).toLocaleString()}</span>

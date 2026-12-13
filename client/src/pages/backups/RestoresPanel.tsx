@@ -73,19 +73,19 @@ export function RestoreProgress({ restore: r, serverTime }: { restore: RestoreRe
       </div>
       <div className="h-1.5 bg-gray-200 rounded-full overflow-hidden">
         {pct !== null ? (
-          <div className="h-full bg-blue-500 rounded-full transition-all duration-500" style={{ width: `${pct}%` }} />
+          <div className="h-full bg-brand-500 rounded-full transition-all duration-500" style={{ width: `${pct}%` }} />
         ) : (
-          <div className="h-full w-full bg-blue-400 rounded-full animate-pulse" />
+          <div className="h-full w-full bg-brand-400 rounded-full animate-pulse" />
         )}
       </div>
-      <p className="text-[11px] text-gray-500">
+      <p className="text-xs text-gray-500">
         {elapsedMs !== null && <>Running {formatDuration(elapsedMs)}</>}
         {!lost && rate !== null && <> · {formatBytes(rate)}/s</>}
         {!lost && etaMs !== null && <> · ~{formatDuration(etaMs)} left</>}
         {!lost && stage === 'RESTORING' && total && etaMs === null && <> · estimating time…</>}
       </p>
       {lost && (
-        <p className="flex items-start gap-1 text-[11px] text-red-600">
+        <p className="flex items-start gap-1 text-xs text-red-600">
           <AlertTriangle className="h-3 w-3 mt-px shrink-0" />
           No update for {formatDuration(silentMs)}. The app probably stopped or restarted; this restore will be marked
           failed, and the database may be only partly restored.
@@ -98,7 +98,7 @@ export function RestoreProgress({ restore: r, serverTime }: { restore: RestoreRe
 function StatusIcon({ status }: { status: RestoreRecord['status'] }) {
   if (status === 'COMPLETED') return <CheckCircle2 className="h-4 w-4 text-green-600 shrink-0" />
   if (status === 'FAILED') return <XCircle className="h-4 w-4 text-red-600 shrink-0" />
-  if (status === 'RUNNING') return <Loader2 className="h-4 w-4 text-blue-600 animate-spin shrink-0" />
+  if (status === 'RUNNING') return <Loader2 className="h-4 w-4 text-brand-600 animate-spin shrink-0" />
   return <RotateCcw className="h-4 w-4 text-gray-400 shrink-0" />
 }
 
@@ -119,17 +119,17 @@ export function RestoreItem({ restore: r, serverTime }: { restore: RestoreRecord
             <span className="font-medium text-gray-900">{r.targetName}</span>
             <span className="text-gray-500 text-xs">database {r.targetDatabase}</span>
             {r.strategy === 'SSH_SERVER' && (
-              <span className="text-[11px] text-gray-500 bg-gray-50 border border-gray-200 rounded px-1.5" title="mysql ran on the target's SSH server">
+              <span className="text-xs text-gray-500 bg-gray-50 border border-gray-200 rounded px-1.5" title="mysql ran on the target's SSH server">
                 on SSH server
               </span>
             )}
             {r.overwritesSource && (
-              <span className="text-[11px] font-medium text-red-700 bg-red-50 border border-red-200 rounded px-1.5">
+              <span className="text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded px-1.5">
                 overwrote its source
               </span>
             )}
           </div>
-          <p className="text-[11px] text-gray-400 mt-0.5">
+          <p className="text-xs text-gray-400 mt-0.5">
             {r.status === 'COMPLETED' && <>Completed {r.completedAt && formatDate(r.completedAt)}{took !== null && <> · took {formatDuration(took)}</>}</>}
             {r.status === 'FAILED' && <>Failed {r.completedAt && formatDate(r.completedAt)}{took !== null && <> after {formatDuration(took)}</>}</>}
             {isActiveRestore(r) && <>Started {formatDate(r.startedAt ?? r.createdAt)}</>}
@@ -147,7 +147,7 @@ export function RestoreItem({ restore: r, serverTime }: { restore: RestoreRecord
             {r.error}
           </p>
           {r.error.length > 160 && (
-            <button className="text-[11px] text-gray-500 hover:text-gray-700 mt-0.5" onClick={() => setShowError((v) => !v)}>
+            <button className="text-xs text-gray-500 hover:text-gray-700 mt-0.5" onClick={() => setShowError((v) => !v)}>
               {showError ? 'Show less' : 'Show full error'}
             </button>
           )}
@@ -173,7 +173,7 @@ export function RestoresPanel({ restores, serverTime }: { restores: RestoreRecor
           <RotateCcw className="h-4 w-4 text-gray-500" />
           Restores
           {active.length > 0 && (
-            <span className="text-xs font-medium text-blue-700 bg-blue-50 rounded-full px-2 py-0.5">{active.length} running</span>
+            <span className="text-xs font-medium text-brand-700 bg-brand-50 rounded-full px-2 py-0.5">{active.length} running</span>
           )}
         </CardTitle>
         {finished.length > shownFinished.length || showAll ? (

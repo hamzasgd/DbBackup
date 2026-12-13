@@ -28,9 +28,9 @@ export function MonitorsCard({ connectionId }: { connectionId: string }) {
   if (!info || !info.monitors.length) return null
 
   return (
-    <div className="rounded-xl border border-gray-200 bg-white">
+    <div className="card">
       <div className="flex items-center gap-3 border-b border-gray-100 px-4 py-3">
-        <Activity className="h-4 w-4 text-blue-600" />
+        <Activity className="h-4 w-4 text-brand-600" />
         <h2 className="text-sm font-semibold text-gray-900">Monitors</h2>
         {!info.heartbeatEnabled && (
           <span className="text-xs text-amber-600">Checked only with the heartbeat on (edit the connection), or with Check now</span>

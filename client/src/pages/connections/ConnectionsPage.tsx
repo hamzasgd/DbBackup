@@ -15,7 +15,8 @@ import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/Ca
 import { Badge } from '../../components/ui/Badge'
 import { Modal } from '../../components/ui/Modal'
 import { CardSkeleton } from '../../components/ui/Skeleton'
-import { dbTypeLabel, dbTypeBadgeColor, getApiErrorMessage } from '../../lib/utils'
+import { dbTypeLabel, ENGINE_TAG, getApiErrorMessage } from '../../lib/utils'
+import { EmptyState } from '../../components/ui/EmptyState'
 
 /** A number box: empty (or not a number) → undefined. z.coerce would turn "" into 0. */
 const numberOrEmpty = (v: unknown) =>
@@ -159,13 +160,12 @@ export default function ConnectionsPage() {
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-bold text-gray-900">Connections</h1>
-          <p className="text-gray-500 mt-1">
-            Manage your database connections
-            {me?.connectionLimit != null && <span className="ml-2 text-xs text-gray-400">({connections.length} / {me.connectionLimit} used)</span>}
-          </p>
+          <h1 className="text-xl font-semibold tracking-tight text-gray-900">Connections</h1>
+          {me?.connectionLimit != null && (
+            <p className="figure mt-1 text-xs text-gray-500">{connections.length} of {me.connectionLimit} used</p>
+          )}
         </div>
-        <Button onClick={openCreate}><Plus className="h-4 w-4" />New Connection</Button>
+        <Button onClick={openCreate}><Plus className="h-4 w-4" />New connection</Button>
       </div>
 
       {isLoading && (
@@ -175,14 +175,12 @@ export default function ConnectionsPage() {
       )}
 
       {!isLoading && connections.length === 0 && (
-        <Card>
-          <CardContent className="text-center py-16">
-            <Database className="h-12 w-12 text-gray-300 mx-auto mb-4" />
-            <p className="text-gray-500 font-medium">No connections yet</p>
-            <p className="text-gray-400 text-sm mt-1">Add your first database connection to get started</p>
-            <Button onClick={openCreate} className="mt-4"><Plus className="h-4 w-4" />Add Connection</Button>
-          </CardContent>
-        </Card>
+        <EmptyState
+          title="No connections yet"
+          action={<Button size="sm" onClick={openCreate}><Plus className="h-4 w-4" />Add connection</Button>}
+        >
+          A connection is how DbBackup reaches a database. Add one to back it up, watch it, or copy data out of it.
+        </EmptyState>
       )}
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -193,7 +191,7 @@ export default function ConnectionsPage() {
                 <Database className="h-4 w-4 text-gray-400 shrink-0" />
                 <CardTitle className="truncate">{c.name}</CardTitle>
               </div>
-              <Badge className={dbTypeBadgeColor(c.type)}>{dbTypeLabel(c.type)}</Badge>
+              <Badge className={ENGINE_TAG}>{dbTypeLabel(c.type)}</Badge>
             </CardHeader>
             <CardContent className="space-y-2">
               <div className="text-sm text-gray-500 space-y-1">
@@ -212,7 +210,7 @@ export default function ConnectionsPage() {
               </div>
               <div className="flex gap-1 flex-wrap">
                 {c.sslEnabled && <Badge className="bg-green-100 text-green-700"><Shield className="h-3 w-3 mr-1" />SSL</Badge>}
-                {c.sshEnabled && <Badge className="bg-purple-100 text-purple-700">SSH Tunnel</Badge>}
+                {c.sshEnabled && <Badge className="bg-gray-100 text-gray-700">SSH Tunnel</Badge>}
                 {c.writeProtected && (
                   <Badge className="bg-amber-100 text-amber-800">
                     <Lock className="h-3 w-3 mr-1" />Write-protected
@@ -254,7 +252,7 @@ export default function ConnectionsPage() {
         ))}
       </div>
 
-      <Modal open={modalOpen} onClose={closeModal} title={editId ? 'Edit Connection' : 'New Connection'} className="max-w-xl">
+      <Modal open={modalOpen} onClose={closeModal} title={editId ? 'Edit connection' : 'New connection'} className="max-w-xl">
         <form onSubmit={handleSubmit(onSubmit, onInvalid)} className="space-y-4">
           <Input label="Connection name" placeholder="My MySQL DB" error={errors.name?.message} {...register('name')} required />
 
@@ -287,7 +285,7 @@ export default function ConnectionsPage() {
 
           <Input label="Database name" placeholder="my_database" error={errors.database?.message} {...register('database')} required />
 
-          <Input label="Connection Timeout (ms)" type="number" placeholder="30000 (default)" error={errors.connectionTimeout?.message} {...register('connectionTimeout')} />
+          <Input label="Connection timeout (ms)" type="number" placeholder="30000 (default)" error={errors.connectionTimeout?.message} {...register('connectionTimeout')} />
 
           <div className="flex items-center gap-2">
             <input type="checkbox" id="sslEnabled" {...register('sslEnabled')} className="rounded" />
@@ -302,7 +300,7 @@ export default function ConnectionsPage() {
                   id="sslCa"
                   rows={3}
                   placeholder="-----BEGIN CERTIFICATE-----"
-                  className="mt-1 w-full px-3 py-2 text-xs font-mono border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  className="mt-1 w-full px-3 py-2 text-xs font-mono border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500"
                   {...register('sslCa')}
                 />
                 {sslCa?.trim() ? (
@@ -310,7 +308,7 @@ export default function ConnectionsPage() {
                     The server certificate is verified against this CA, including the host name.
                   </p>
                 ) : (
-                  <p className="text-xs text-yellow-700 bg-yellow-50 border border-yellow-200 rounded px-2 py-1 mt-1">
+                  <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-1 mt-1">
                     ⚠ Without a CA certificate the connection is encrypted, but the server&apos;s identity is not checked,
                     so someone in the middle could read the traffic. Paste your provider&apos;s CA certificate to verify it.
                   </p>
@@ -323,14 +321,14 @@ export default function ConnectionsPage() {
                     rows={3}
                     aria-label="Client certificate (PEM)"
                     placeholder="Client certificate: -----BEGIN CERTIFICATE-----"
-                    className="w-full px-3 py-2 text-xs font-mono border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    className="w-full px-3 py-2 text-xs font-mono border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500"
                     {...register('sslCert')}
                   />
                   <textarea
                     rows={3}
                     aria-label="Client private key (PEM)"
                     placeholder={editing?.hasSslKey ? 'Leave empty to keep the saved key' : 'Client key: -----BEGIN PRIVATE KEY-----'}
-                    className="w-full px-3 py-2 text-xs font-mono border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    className="w-full px-3 py-2 text-xs font-mono border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500"
                     {...register('sslKey')}
                   />
                 </div>
@@ -396,7 +394,7 @@ export default function ConnectionsPage() {
             </button>
 
             {showSSH && (
-              <div className="mt-3 space-y-3 pl-4 border-l-2 border-blue-100">
+              <div className="mt-3 space-y-3 pl-4 border-l-2 border-brand-100">
                 <div className="flex items-center gap-2">
                   <input type="checkbox" id="sshEnabledTunnel" {...register('sshEnabled')} className="rounded" />
                   <label htmlFor="sshEnabledTunnel" className="text-sm text-gray-700">Enable SSH tunnel</label>
@@ -415,7 +413,7 @@ export default function ConnectionsPage() {
                       <textarea
                         rows={4}
                         placeholder={editId ? 'Leave empty to keep the saved key' : '-----BEGIN OPENSSH PRIVATE KEY-----'}
-                        className="mt-1 w-full px-3 py-2 text-xs font-mono border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        className="mt-1 w-full px-3 py-2 text-xs font-mono border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500"
                         {...register('sshPrivateKey')}
                       />
                     </div>
@@ -460,12 +458,12 @@ export default function ConnectionsPage() {
         </form>
       </Modal>
 
-      <Modal open={deleteTarget !== null} onClose={() => setDeleteTarget(null)} title="Delete Connection">
+      <Modal open={deleteTarget !== null} onClose={() => setDeleteTarget(null)} title="Delete connection">
         <div className="space-y-4">
           <p className="text-sm text-gray-600">
             What should happen to this connection's backups?
           </p>
-          <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-3 text-sm text-yellow-800">
+          <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 text-sm text-amber-800">
             Schedules linked to this connection will be deleted either way.
           </div>
           <div className="flex flex-col gap-2">

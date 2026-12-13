@@ -22,7 +22,7 @@ const PAGE_SIZE = 20
 
 function statusBadge(u: AdminUser) {
   if (!u.isActive) return <Badge className="bg-red-100 text-red-700">Suspended</Badge>
-  if (u.role === 'ADMIN') return <Badge className="bg-violet-100 text-violet-700">Admin</Badge>
+  if (u.role === 'ADMIN') return <Badge className="bg-gray-100 text-gray-700">Admin</Badge>
   return <Badge className="bg-green-100 text-green-700">Active</Badge>
 }
 
@@ -71,10 +71,10 @@ export default function AdminPage() {
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-bold text-gray-900 flex items-center gap-2">
-            <ShieldCheck className="h-6 w-6 text-violet-500" />Super Admin
+          <h1 className="text-xl font-semibold tracking-tight text-gray-900 flex items-center gap-2">
+            <ShieldCheck className="h-6 w-6 text-gray-500" />Super admin
           </h1>
-          <p className="text-gray-500 mt-1">Manage the SaaS: users, platform stats and support views</p>
+          <p className="mt-1 text-sm text-gray-500">Users, platform totals and support views</p>
         </div>
         <Button variant="outline" size="sm" onClick={() => stats.refetch()} disabled={stats.isFetching}>
           <RefreshCw className={`h-4 w-4 ${stats.isFetching ? 'animate-spin' : ''}`} />
@@ -88,11 +88,11 @@ export default function AdminPage() {
         </div>
       ) : stat ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-          <StatCard icon={Users} label="Users" value={stat.users.total} tone="blue" sub={`${stat.users.active} active`} />
-          <StatCard icon={Database} label="Connections" value={stat.connections.total} tone="violet" />
-          <StatCard icon={HardDrive} label="Backups" value={stat.backups.byStatus.COMPLETED ?? 0} tone="green" sub={`${stat.backups.byStatus.FAILED ?? 0} failed all-time`} />
-          <StatCard icon={HardDriveDownload} label="Storage used" value={formatBytes(Number(stat.storageBytes))} tone="amber" />
-          <StatCard icon={AlertTriangle} label="Failed backups (7d)" value={stat.backups.failedLast7d} tone="amber" />
+          <StatCard icon={Users} label="Users" value={stat.users.total} sub={`${stat.users.active} active`} />
+          <StatCard icon={Database} label="Connections" value={stat.connections.total} />
+          <StatCard icon={HardDrive} label="Backups" value={stat.backups.byStatus.COMPLETED ?? 0} sub={`${stat.backups.byStatus.FAILED ?? 0} failed all-time`} />
+          <StatCard icon={HardDriveDownload} label="Storage used" value={formatBytes(Number(stat.storageBytes))} />
+          <StatCard icon={AlertTriangle} label="Failed backups (7d)" value={stat.backups.failedLast7d} tone={stat.backups.failedLast7d > 0 ? 'amber' : 'neutral'} />
         </div>
       ) : null}
 
@@ -132,7 +132,7 @@ export default function AdminPage() {
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead>
-                  <tr className="text-left text-xs text-gray-400 uppercase border-b border-gray-100">
+                  <tr className="text-left text-xs text-gray-400 border-b border-gray-100">
                     <th className="px-6 py-3 font-medium">User</th>
                     <th className="px-6 py-3 font-medium">Status</th>
                     <th className="px-6 py-3 font-medium">Connections</th>

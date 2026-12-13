@@ -5,9 +5,10 @@ interface BadgeProps {
   children: React.ReactNode
 }
 
+/** A small tag. Its shape comes from the theme; pass the colours in className. */
 export function Badge({ className, children }: BadgeProps) {
   return (
-    <span className={cn('inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium', className)}>
+    <span className={cn('badge', className)}>
       {children}
     </span>
   )
