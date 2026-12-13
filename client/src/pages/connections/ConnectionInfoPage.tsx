@@ -59,7 +59,7 @@ function TableRow({ table, connectionId }: { table: TableInfo; connectionId: str
         <span className="text-gray-400">
           {open ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
         </span>
-        <Table2 className="h-4 w-4 text-blue-500 shrink-0" />
+        <Table2 className="h-4 w-4 text-brand-500 shrink-0" />
         <span className="font-mono text-sm font-medium text-gray-800 flex-1 truncate">{table.name}</span>
         <div className="flex items-center gap-3 shrink-0">
           <div className="flex items-center gap-4 text-xs text-gray-500">
@@ -72,7 +72,7 @@ function TableRow({ table, connectionId }: { table: TableInfo; connectionId: str
               {formatBytes(table.sizeBytes)} physical
             </span>
             <span>{formatBytes(table.logicalSizeBytes)} logical</span>
-            <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 font-medium">
+            <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-brand-50 text-brand-700 font-medium">
               IDX {formatBytes(table.indexSizeBytes)} ({pct(table.indexSizeBytes, table.logicalSizeBytes)}%)
             </span>
             <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 font-medium">
@@ -89,7 +89,7 @@ function TableRow({ table, connectionId }: { table: TableInfo; connectionId: str
           <div className="flex items-center gap-1" onClick={e => e.stopPropagation()}>
             <Link
               to={`/connections/${connectionId}/info/tables/${encodeURIComponent(table.name)}`}
-              className="px-2 py-1 text-xs font-medium rounded border bg-white border-gray-200 text-gray-500 hover:border-blue-400 hover:text-blue-600 hover:bg-blue-50"
+              className="px-2 py-1 text-xs font-medium rounded border bg-surface border-gray-200 text-gray-500 hover:border-brand-400 hover:text-brand-600 hover:bg-brand-50"
             >
               Details
             </Link>
@@ -101,8 +101,8 @@ function TableRow({ table, connectionId }: { table: TableInfo; connectionId: str
                 className={cn(
                   'flex items-center gap-1 px-2 py-1 text-xs font-medium rounded border transition-colors',
                   exporting === fmt
-                    ? 'bg-blue-50 border-blue-300 text-blue-600 cursor-wait'
-                    : 'bg-white border-gray-200 text-gray-500 hover:border-blue-400 hover:text-blue-600 hover:bg-blue-50',
+                    ? 'bg-brand-50 border-brand-300 text-brand-600 cursor-wait'
+                    : 'bg-surface border-gray-200 text-gray-500 hover:border-brand-400 hover:text-brand-600 hover:bg-brand-50',
                   exporting !== null && exporting !== fmt && 'opacity-40 cursor-not-allowed'
                 )}
                 title={`Export as ${fmt.toUpperCase()}`}
@@ -117,25 +117,25 @@ function TableRow({ table, connectionId }: { table: TableInfo; connectionId: str
 
       {open && (
         <div className="overflow-x-auto">
-          <div className="px-4 py-3 bg-white border-t border-gray-100">
+          <div className="px-4 py-3 bg-surface border-t border-gray-100">
             <div className="flex flex-wrap gap-2 text-xs">
               <span className="inline-flex items-center gap-1 px-2 py-1 rounded bg-amber-100 text-amber-800">
                 <Key className="h-3 w-3" /> PK: {table.primaryKeyColumns.length > 0 ? table.primaryKeyColumns.join(', ') : 'none'}
               </span>
-              <span className="inline-flex items-center gap-1 px-2 py-1 rounded bg-blue-100 text-blue-800">
+              <span className="inline-flex items-center gap-1 px-2 py-1 rounded bg-brand-100 text-brand-800">
                 <Hash className="h-3 w-3" /> Unique: {table.uniqueConstraints.length}
               </span>
-              <span className="inline-flex items-center gap-1 px-2 py-1 rounded bg-purple-100 text-purple-800">
+              <span className="inline-flex items-center gap-1 px-2 py-1 rounded bg-gray-100 text-gray-700">
                 <Hash className="h-3 w-3" /> Indexes: {regularIndexCount}
               </span>
-              <span className="inline-flex items-center gap-1 px-2 py-1 rounded bg-emerald-100 text-emerald-800">
+              <span className="inline-flex items-center gap-1 px-2 py-1 rounded bg-green-100 text-green-800">
                 <Link2 className="h-3 w-3" /> Foreign Keys: {table.foreignKeys.length}
               </span>
             </div>
           </div>
           <table className="w-full text-xs">
-            <thead className="sticky top-0 bg-white shadow-[0_1px_0_0_#e5e7eb] z-10">
-              <tr className="bg-white border-t border-gray-100 text-gray-400 uppercase tracking-wide">
+            <thead className="sticky top-0 bg-surface-solid shadow-[0_1px_0_0_var(--color-gray-200)] z-10">
+              <tr className="border-t border-gray-100 text-gray-400">
                 <th className="text-left px-4 py-2 font-medium">Column</th>
                 <th className="text-left px-4 py-2 font-medium">Type</th>
                 <th className="text-left px-4 py-2 font-medium">Nullable</th>
@@ -148,7 +148,7 @@ function TableRow({ table, connectionId }: { table: TableInfo; connectionId: str
                 <tr
                   key={col.name}
                   className={cn(
-                    'hover:bg-blue-50/40 transition-colors',
+                    'hover:bg-brand-50/40 transition-colors',
                     col.isPrimaryKey && 'bg-amber-50/60'
                   )}
                 >
@@ -158,7 +158,7 @@ function TableRow({ table, connectionId }: { table: TableInfo; connectionId: str
                       {col.name}
                     </span>
                   </td>
-                  <td className="px-4 py-2 font-mono text-blue-600">{col.type}</td>
+                  <td className="px-4 py-2 font-mono text-brand-600">{col.type}</td>
                   <td className="px-4 py-2">
                     <span className={cn(
                       'px-1.5 py-0.5 rounded text-xs font-medium',
@@ -180,22 +180,22 @@ function TableRow({ table, connectionId }: { table: TableInfo; connectionId: str
                         </span>
                       )}
                       {col.isUnique && !col.isPrimaryKey && (
-                        <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-blue-100 text-blue-700 text-xs font-medium">
+                        <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-brand-100 text-brand-700 text-xs font-medium">
                           <Hash className="h-2.5 w-2.5" /> UQ
                         </span>
                       )}
                       {col.isIndexed && !col.isPrimaryKey && !col.isUnique && (
-                        <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-purple-100 text-purple-700 text-xs font-medium">
+                        <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-gray-100 text-gray-700 text-xs font-medium">
                           <Hash className="h-2.5 w-2.5" /> IDX
                         </span>
                       )}
                       {col.isForeignKey && col.references && (
-                        <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 text-xs font-medium">
+                        <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-green-100 text-green-700 text-xs font-medium">
                           <Link2 className="h-2.5 w-2.5" /> FK -&gt; {col.references.table}.{col.references.column}
                         </span>
                       )}
                       {col.extra && col.extra !== '' && (
-                        <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-purple-100 text-purple-700 text-xs font-medium">
+                        <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-gray-100 text-gray-700 text-xs font-medium">
                           <Hash className="h-2.5 w-2.5" /> {col.extra}
                         </span>
                       )}
@@ -226,7 +226,7 @@ function HeartbeatCard({ connectionId }: { connectionId: string }) {
   const up = latest?.status === 'UP'
 
   return (
-    <div className="bg-white rounded-xl border border-gray-200 p-4 flex flex-wrap items-center gap-x-6 gap-y-2">
+    <div className="card p-4 flex flex-wrap items-center gap-x-6 gap-y-2">
       <div className="flex items-center gap-2">
         <span className={`h-2.5 w-2.5 rounded-full ${up ? 'bg-green-500' : 'bg-red-500'}`} />
         <span className={`text-sm font-medium ${up ? 'text-green-600' : 'text-red-600'}`}>
@@ -315,9 +315,9 @@ export default function ConnectionInfoPage() {
           <ArrowLeft className="h-5 w-5" />
         </button>
         <div className="flex-1">
-          <h1 className="text-2xl font-bold text-gray-900 flex items-center gap-2">
-            <Database className="h-6 w-6 text-blue-600" />
-            {info?.database ?? 'Database Info'}
+          <h1 className="text-xl font-semibold tracking-tight text-gray-900 flex items-center gap-2">
+            <Database className="h-6 w-6 text-brand-600" />
+            {info?.database ?? 'Database info'}
           </h1>
           {info && (
             <p className="text-sm text-gray-500 font-mono mt-0.5">{info.version}</p>
@@ -342,35 +342,35 @@ export default function ConnectionInfoPage() {
       {/* Stats bar */}
       {info && (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-4">
-          <div className="bg-white border border-gray-200 rounded-xl px-6 py-4 text-center shadow-sm">
-            <p className="text-xs text-gray-500 uppercase tracking-wide mb-1">Database</p>
+          <div className="card px-6 py-4 text-center">
+            <p className="text-xs text-gray-500 mb-1">Database</p>
             <p className="text-sm font-semibold text-gray-800 font-mono">{info.database}</p>
           </div>
-          <div className="bg-white border border-gray-200 rounded-xl px-6 py-4 text-center shadow-sm">
-            <p className="text-xs text-gray-500 uppercase tracking-wide mb-1">Physical Size</p>
+          <div className="card px-6 py-4 text-center">
+            <p className="text-xs text-gray-500 mb-1">Physical size</p>
             <p className="text-sm font-semibold text-gray-800">{formatBytes(info.totalSizeBytes)}</p>
           </div>
-          <div className="bg-white border border-gray-200 rounded-xl px-6 py-4 text-center shadow-sm">
-            <p className="text-xs text-gray-500 uppercase tracking-wide mb-1">Logical Size</p>
+          <div className="card px-6 py-4 text-center">
+            <p className="text-xs text-gray-500 mb-1">Logical size</p>
             <p className="text-sm font-semibold text-gray-800">{formatBytes(info.logicalSizeBytes)}</p>
           </div>
-          <div className="bg-white border border-gray-200 rounded-xl px-6 py-4 text-center shadow-sm">
-            <p className="text-xs text-gray-500 uppercase tracking-wide mb-1">Overhead</p>
+          <div className="card px-6 py-4 text-center">
+            <p className="text-xs text-gray-500 mb-1">Overhead</p>
             <p className="text-sm font-semibold text-gray-800">{formatBytes(info.overheadBytes)}</p>
             <p className="text-xs text-gray-500 mt-1">+{info.overheadPercent.toFixed(1)}%</p>
           </div>
-          <div className="bg-white border border-gray-200 rounded-xl px-6 py-4 text-center shadow-sm">
-            <p className="text-xs text-gray-500 uppercase tracking-wide mb-1">Index Overhead</p>
+          <div className="card px-6 py-4 text-center">
+            <p className="text-xs text-gray-500 mb-1">Index overhead</p>
             <p className="text-sm font-semibold text-gray-800">{formatBytes(info.indexSizeBytes)}</p>
             <p className="text-xs text-gray-500 mt-1">{pct(info.indexSizeBytes, info.logicalSizeBytes)}%</p>
           </div>
-          <div className="bg-white border border-gray-200 rounded-xl px-6 py-4 text-center shadow-sm">
-            <p className="text-xs text-gray-500 uppercase tracking-wide mb-1">Extra Storage</p>
+          <div className="card px-6 py-4 text-center">
+            <p className="text-xs text-gray-500 mb-1">Extra storage</p>
             <p className="text-sm font-semibold text-gray-800">{formatBytes(info.extraStorageBytes)}</p>
             <p className="text-xs text-gray-500 mt-1">{pct(info.extraStorageBytes, info.logicalSizeBytes)}%</p>
           </div>
-          <div className="bg-white border border-gray-200 rounded-xl px-6 py-4 text-center shadow-sm">
-            <p className="text-xs text-gray-500 uppercase tracking-wide mb-1">Tables</p>
+          <div className="card px-6 py-4 text-center">
+            <p className="text-xs text-gray-500 mb-1">Tables</p>
             <p className="text-sm font-semibold text-gray-800">{info.tableCount}</p>
           </div>
         </div>
@@ -378,15 +378,15 @@ export default function ConnectionInfoPage() {
 
       {/* Loading state */}
       {isLoading && (
-        <div className="bg-white border border-gray-200 rounded-xl shadow-sm flex flex-col items-center justify-center py-24 gap-3">
-          <RefreshCw className="h-8 w-8 text-blue-400 animate-spin" />
+        <div className="card flex flex-col items-center justify-center py-24 gap-3">
+          <RefreshCw className="h-8 w-8 text-brand-400 animate-spin" />
           <p className="text-sm text-gray-500">Fetching schema info…</p>
         </div>
       )}
 
       {/* Error state */}
       {isError && (
-        <div className="bg-white border border-gray-200 rounded-xl shadow-sm flex flex-col items-center justify-center py-20 gap-3">
+        <div className="card flex flex-col items-center justify-center py-20 gap-3">
           <AlertCircle className="h-10 w-10 text-red-400" />
           <p className="text-sm font-medium text-gray-700">Failed to load database info</p>
           <p className="text-xs text-gray-400 font-mono max-w-sm text-center">
@@ -396,7 +396,7 @@ export default function ConnectionInfoPage() {
           </p>
           <button
             onClick={() => refetch()}
-            className="mt-2 px-4 py-2 text-sm bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors"
+            className="btn btn-primary btn-md mt-2 px-4 py-2 text-sm"
           >
             Retry
           </button>
@@ -405,7 +405,7 @@ export default function ConnectionInfoPage() {
 
       {/* Tables */}
       {info && (
-        <div className="bg-white border border-gray-200 rounded-xl shadow-sm overflow-hidden">
+        <div className="card overflow-hidden">
           {/* Search bar */}
           <div className="px-6 py-4 border-b border-gray-100 flex flex-col lg:flex-row gap-3">
             <input
@@ -413,12 +413,12 @@ export default function ConnectionInfoPage() {
               placeholder="Filter tables by name…"
               value={search}
               onChange={e => setSearch(e.target.value)}
-              className="w-full lg:flex-1 px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className="w-full lg:flex-1 px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500"
             />
             <select
               value={filterBy}
               onChange={(e) => setFilterBy(e.target.value as FilterOption)}
-              className="w-full lg:w-52 px-3 py-2 text-sm border border-gray-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className="w-full lg:w-52 px-3 py-2 text-sm border border-gray-200 rounded-lg bg-surface focus:outline-none focus:ring-2 focus:ring-brand-500"
               title="Filter diagnostic categories"
             >
               <option value="all">All tables</option>
@@ -428,7 +428,7 @@ export default function ConnectionInfoPage() {
             <select
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as SortOption)}
-              className="w-full lg:w-64 px-3 py-2 text-sm border border-gray-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className="w-full lg:w-64 px-3 py-2 text-sm border border-gray-200 rounded-lg bg-surface focus:outline-none focus:ring-2 focus:ring-brand-500"
               title="Sort tables"
             >
               <option value="idx-pct-desc">Sort: IDX percent (high to low)</option>

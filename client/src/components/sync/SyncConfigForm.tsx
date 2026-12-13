@@ -155,7 +155,7 @@ export function SyncConfigForm({ open, onClose, editId }: SyncConfigFormProps) {
     <Modal 
       open={open} 
       onClose={closeModal} 
-      title={editId ? 'Edit Sync Configuration' : 'New Sync Configuration'}
+      title={editId ? 'Edit sync configuration' : 'New sync configuration'}
       className="max-w-2xl"
     >
       <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
@@ -224,9 +224,9 @@ export function SyncConfigForm({ open, onClose, editId }: SyncConfigFormProps) {
         <Select
           label="Conflict strategy"
           options={[
-            { label: 'Last Write Wins', value: 'LAST_WRITE_WINS' },
-            { label: 'Source Wins', value: 'SOURCE_WINS' },
-            { label: 'Target Wins', value: 'TARGET_WINS' },
+            { label: 'Last write wins', value: 'LAST_WRITE_WINS' },
+            { label: 'Source wins', value: 'SOURCE_WINS' },
+            { label: 'Target wins', value: 'TARGET_WINS' },
             { label: 'Manual Resolution', value: 'MANUAL' }
           ]}
           {...register('conflictStrategy')}
@@ -240,7 +240,7 @@ export function SyncConfigForm({ open, onClose, editId }: SyncConfigFormProps) {
           <textarea
             placeholder="table1, table2, table3 (leave empty for all tables)"
             rows={3}
-            className="mt-1 w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+            className="mt-1 w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent"
             {...register('includedTables')}
           />
           {errors.includedTables && (
@@ -256,7 +256,7 @@ export function SyncConfigForm({ open, onClose, editId }: SyncConfigFormProps) {
           <textarea
             placeholder="logs, temp_data (optional)"
             rows={3}
-            className="mt-1 w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+            className="mt-1 w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent"
             {...register('excludedTables')}
           />
           {errors.excludedTables && (

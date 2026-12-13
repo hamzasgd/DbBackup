@@ -17,7 +17,7 @@ function Badge({ live }: { live: LiveSync }) {
       return <span className={`${base} text-green-700`}><span className="relative flex h-2 w-2"><span className="absolute inline-flex h-full w-full rounded-full bg-green-400 opacity-75 animate-ping" /><span className="relative inline-flex h-2 w-2 rounded-full bg-green-500" /></span>Live</span>
     case 'STARTING':
     case 'CATCHING_UP':
-      return <span className={`${base} text-blue-700`}><Loader2 className="h-3.5 w-3.5 animate-spin" />{live.status === 'STARTING' ? 'Starting' : 'Catching up'}</span>
+      return <span className={`${base} text-brand-700`}><Loader2 className="h-3.5 w-3.5 animate-spin" />{live.status === 'STARTING' ? 'Starting' : 'Catching up'}</span>
     case 'PAUSED':
       return <span className={`${base} text-gray-600`}><Pause className="h-3.5 w-3.5" />Paused</span>
     case 'RECONNECTING':
@@ -51,7 +51,7 @@ export function LiveSyncCard({ live, serverTime, onStop, onStart, onRemove, busy
       <CardHeader className="items-start gap-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2 text-sm">
-            <span className="text-[11px] font-semibold uppercase tracking-wide rounded px-1.5 py-0.5 bg-green-50 text-green-700 inline-flex items-center gap-1">
+            <span className="text-xs font-semibold rounded px-1.5 py-0.5 bg-green-50 text-green-700 inline-flex items-center gap-1">
               <Radio className="h-3 w-3" />Live
             </span>
             <span className="font-medium text-gray-900">{live.sourceName}</span>

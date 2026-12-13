@@ -1,44 +1,169 @@
 @import "tailwindcss";
+@import "./theme/themes.css";
+@import "./theme/nav.css";
+@import "./theme/dashboard.css";
 
-@layer base {
-  :root {
-    --background: 0 0% 100%;
-    --foreground: 222.2 84% 4.9%;
-    --primary: 221.2 83.2% 53.3%;
-    --primary-foreground: 210 40% 98%;
-    --muted: 210 40% 96.1%;
-    --muted-foreground: 215.4 16.3% 46.9%;
-    --border: 214.3 31.8% 91.4%;
-    --destructive: 0 84.2% 60.2%;
-    --radius: 0.5rem;
-  }
-  .dark {
-    --background: 222.2 84% 4.9%;
-    --foreground: 210 40% 98%;
-    --primary: 217.2 91.2% 59.8%;
-    --primary-foreground: 222.2 47.4% 11.2%;
-    --muted: 217.2 32.6% 17.5%;
-    --muted-foreground: 215 20.2% 65.1%;
-    --border: 217.2 32.6% 17.5%;
-  }
+/*
+ * Design tokens.
+ *
+ * The app has three looks, picked in Settings → Appearance and stored per browser:
+ *
+ *   playful   soft clay panels, a rounded typeface and a mascot. The default.
+ *   obsidian  dark glass over slow coloured light.
+ *   blocks    thick outlines, hard shadows, loud flat colour.
+ *
+ * Every look is the same set of variables with different values, so a page
+ * written with the usual utilities (bg-surface, text-gray-700, rounded-xl,
+ * border-gray-200 …) follows the theme without knowing which one is on.
+ * The values below are Playful; theme/themes.css overrides them for the others.
+ *
+ *   gray   text and hairlines. 900 is always the strongest text, 50 the faintest fill,
+ *          so on the dark theme the ramp runs light-on-dark.
+ *   brand  links, focus, selection, "in progress".
+ *   green  healthy / done      amber  needs a look      red  broken / destructive
+ *
+ *   surface        what a panel is made of        surface-solid  the same, never see-through
+ *   ink / on-ink   a filled "selected" chip        code / code-fg  a block of code
+ *   overlay        the scrim behind a dialog
+ */
+@theme static {
+  --font-sans: "Nunito Variable", ui-rounded, "SF Pro Rounded", "Arial Rounded MT Bold", system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+
+  --font-weight-normal: 600;
+  --font-weight-medium: 700;
+  --font-weight-semibold: 800;
+  --font-weight-bold: 900;
+
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 22px;
+  --radius-2xl: 28px;
+
+  --color-surface: #ffffff;
+  --color-surface-solid: #ffffff;
+  --color-overlay: rgba(58, 46, 77, 0.42);
+  --color-ink: #7354e0;
+  --color-on-ink: #ffffff;
+  --color-code: #2f2440;
+  --color-code-fg: #f3edf7;
+
+  --color-gray-50: #faf6fc;
+  --color-gray-100: #f3edf7;
+  --color-gray-200: #e9dff0;
+  --color-gray-300: #d5c8e1;
+  --color-gray-400: #8e80a3;
+  --color-gray-500: #7c6e92;
+  --color-gray-600: #6b5d82;
+  --color-gray-700: #54476b;
+  --color-gray-800: #453859;
+  --color-gray-900: #3a2e4d;
+  --color-gray-950: #2a2038;
+
+  --color-brand-50: #f6f2ff;
+  --color-brand-100: #ece5ff;
+  --color-brand-200: #dcd0ff;
+  --color-brand-300: #c3b1ff;
+  --color-brand-400: #a78ffb;
+  --color-brand-500: #8f72f5;
+  --color-brand-600: #7354e0;
+  --color-brand-700: #5f43c2;
+  --color-brand-800: #4d389b;
+  --color-brand-900: #3f2f7a;
+
+  --color-green-50: oklch(0.975 0.025 168);
+  --color-green-100: oklch(0.945 0.055 168);
+  --color-green-200: oklch(0.9 0.09 168);
+  --color-green-300: oklch(0.84 0.12 168);
+  --color-green-400: oklch(0.77 0.135 168);
+  --color-green-500: oklch(0.68 0.13 168);
+  --color-green-600: oklch(0.56 0.11 168);
+  --color-green-700: oklch(0.47 0.095 168);
+  --color-green-800: oklch(0.4 0.08 168);
+  --color-green-900: oklch(0.33 0.065 168);
+
+  --color-amber-50: oklch(0.98 0.03 88);
+  --color-amber-100: oklch(0.955 0.065 88);
+  --color-amber-200: oklch(0.915 0.105 88);
+  --color-amber-300: oklch(0.87 0.14 86);
+  --color-amber-400: oklch(0.82 0.155 82);
+  --color-amber-500: oklch(0.75 0.155 74);
+  --color-amber-600: oklch(0.6 0.135 64);
+  --color-amber-700: oklch(0.5 0.115 60);
+  --color-amber-800: oklch(0.42 0.095 56);
+  --color-amber-900: oklch(0.35 0.08 52);
+
+  --color-red-50: oklch(0.972 0.018 12);
+  --color-red-100: oklch(0.94 0.04 12);
+  --color-red-200: oklch(0.89 0.075 12);
+  --color-red-300: oklch(0.81 0.12 12);
+  --color-red-400: oklch(0.72 0.17 13);
+  --color-red-500: oklch(0.64 0.205 14);
+  --color-red-600: oklch(0.55 0.2 15);
+  --color-red-700: oklch(0.47 0.17 16);
+  --color-red-800: oklch(0.4 0.14 16);
+  --color-red-900: oklch(0.33 0.11 16);
 }
 
 @layer base {
-  * { border-color: hsl(var(--border)); }
-  body { @apply bg-gray-50 text-gray-900 antialiased; }
+  * { border-color: var(--color-gray-200); }
+
+  body {
+    min-height: 100vh;
+    background: var(--page-bg);
+    background-attachment: fixed;
+    color: var(--color-gray-900);
+    font-weight: var(--font-weight-normal);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  /* One focus style for everything, shown only to keyboard users */
+  :focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+
+  ::selection { background: var(--color-brand-200); }
+
+  /* Figures line up in columns wherever they sit in a table */
+  td, th { font-variant-numeric: tabular-nums; }
+  th { font-weight: var(--font-weight-medium); }
+
+  code, kbd, samp, pre { font-family: var(--font-mono); }
+
+  button { cursor: pointer; }
+  button:disabled { cursor: not-allowed; }
 }
 
-/* Scroll shadow hint for horizontally scrollable tables */
 @layer utilities {
+  /* Scroll shadow hint for horizontally scrollable tables */
   .scroll-shadow-x {
     background:
-      linear-gradient(to right, white 30%, rgba(255,255,255,0)),
-      linear-gradient(to left, white 30%, rgba(255,255,255,0)),
-      linear-gradient(to right, rgba(0,0,0,.06), rgba(0,0,0,0)),
-      linear-gradient(to left, rgba(0,0,0,.06), rgba(0,0,0,0));
+      linear-gradient(to right, var(--color-surface-solid) 30%, transparent),
+      linear-gradient(to left, var(--color-surface-solid) 30%, transparent),
+      linear-gradient(to right, var(--scroll-shade), transparent),
+      linear-gradient(to left, var(--scroll-shade), transparent);
     background-position: left center, right center, left center, right center;
     background-repeat: no-repeat;
     background-size: 20px 100%, 20px 100%, 10px 100%, 10px 100%;
     background-attachment: local, local, scroll, scroll;
+  }
+}
+
+/* A number or identifier meant to be read exactly or compared down a column */
+@utility figure {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

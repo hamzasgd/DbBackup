@@ -19,6 +19,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { ToolStrategyPicker } from '../../components/ToolStrategyPicker'
 import { sshServerStrategyAvailable } from '../../lib/tool-strategy'
+import { EmptyState } from '../../components/ui/EmptyState'
 
 const schema = z.object({
   connectionId: z.string().min(1, 'Connection is required'),
@@ -101,11 +102,10 @@ export default function SchedulesPage() {
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-bold text-gray-900">Schedules</h1>
-          <p className="text-gray-500 mt-1">Automate your database backups</p>
+          <h1 className="text-xl font-semibold tracking-tight text-gray-900">Schedules</h1>
         </div>
         <Button onClick={() => { reset(); setEditId(null); setModalOpen(true) }}>
-          <Plus className="h-4 w-4" />New Schedule
+          <Plus className="h-4 w-4" />New schedule
         </Button>
       </div>
 
@@ -116,16 +116,12 @@ export default function SchedulesPage() {
       )}
 
       {!isLoading && schedules.length === 0 && (
-        <Card>
-          <CardContent className="text-center py-16">
-            <Clock className="h-12 w-12 text-gray-300 mx-auto mb-4" />
-            <p className="text-gray-500 font-medium">No schedules yet</p>
-            <p className="text-gray-400 text-sm mt-1">Set up automated backups on a schedule</p>
-            <Button size="sm" className="mt-4" onClick={() => setModalOpen(true)}>
-              <Plus className="h-4 w-4" />New Schedule
-            </Button>
-          </CardContent>
-        </Card>
+        <EmptyState
+          title="No schedules yet"
+          action={<Button size="sm" onClick={() => setModalOpen(true)}><Plus className="h-4 w-4" />New schedule</Button>}
+        >
+          Until there is one, backups only run when you start them by hand. A schedule runs them on a timetable and clears out old ones.
+        </EmptyState>
       )}
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -143,7 +139,7 @@ export default function SchedulesPage() {
             <CardContent className="space-y-2">
               <div className="text-sm text-gray-500 space-y-1">
                 <p><span className="font-medium text-gray-700">Connection:</span> {s.connection?.name} ({dbTypeLabel(s.connection?.type ?? '')})</p>
-                <p><span className="font-medium text-gray-700">Frequency:</span> {s.frequency}</p>
+                <p><span className="font-medium text-gray-700">Frequency:</span> {s.frequency.toLowerCase()}</p>
                 <p><span className="font-medium text-gray-700">Cron:</span> <code className="bg-gray-100 px-1.5 py-0.5 rounded text-xs">{s.cronExpression}</code></p>
                 <p><span className="font-medium text-gray-700">Retention:</span> {s.retentionDays} days{s.retentionCount ? ` · keep last ${s.retentionCount}` : ''}</p>
                 {s.strategy === 'SSH_SERVER' && <p><span className="font-medium text-gray-700">Runs on:</span> the SSH server</p>}
@@ -188,7 +184,7 @@ export default function SchedulesPage() {
         ))}
       </div>
 
-      <Modal open={modalOpen} onClose={closeModal} title={editId ? 'Edit Schedule' : 'New Schedule'}>
+      <Modal open={modalOpen} onClose={closeModal} title={editId ? 'Edit schedule' : 'New schedule'}>
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
           <Input label="Schedule name" placeholder="Nightly backup" error={errors.name?.message} {...register('name')} required />
           <Select
@@ -256,7 +252,7 @@ export default function SchedulesPage() {
         open={deleteTarget !== null}
         onClose={() => setDeleteTarget(null)}
         onConfirm={() => { if (deleteTarget) { deleteMutation.mutate(deleteTarget); setDeleteTarget(null) } }}
-        title="Delete Schedule"
+        title="Delete schedule"
         description="This will permanently delete this schedule and stop all future backups."
         confirmLabel="Delete"
         variant="danger"

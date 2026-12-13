@@ -1,0 +1,143 @@
+/*
+ * Navigation. Each theme lays the app out differently on a desktop:
+ *   playful   a floating clay island down the left
+ *   obsidian  a slim bar at the top and a dock at the bottom
+ *   blocks    folder tabs across the top
+ * Below the md breakpoint all three use the same top bar and drawer.
+ */
+
+/* ───────────────────────────── wordmark ───────────────────────────── */
+.wordmark { display: inline-flex; align-items: center; gap: 0.5rem; color: var(--color-gray-900); font-weight: 900; font-size: 1.15rem; letter-spacing: -0.03em; white-space: nowrap; }
+.wordmark-glyph { display: none; }
+html[data-theme="obsidian"] .wordmark { font-weight: 700; font-size: 1.05rem; letter-spacing: -0.02em; }
+html[data-theme="obsidian"] .wordmark-glyph { display: inline-block; width: 11px; height: 11px; border-radius: 3px; background: linear-gradient(135deg, #7dffcf, #3a8cff); box-shadow: 0 0 14px #3affc0; }
+html[data-theme="blocks"] .wordmark { font-family: var(--heading-font); font-size: 1.4rem; letter-spacing: -0.05em; }
+html[data-theme="blocks"] .wordmark-glyph { display: inline-block; width: 16px; height: 16px; border-radius: 50%; background: #ff5a3c; border: 3px solid #111; }
+
+/* ───────────────────────────── list navigation (rail + drawer) ───────────────────────────── */
+.nav-title { margin: 0 0 0.3rem; padding: 0 0.85rem; font-size: 0.72rem; color: var(--color-gray-400); }
+.nav-item { display: flex; align-items: center; gap: 0.65rem; padding: 0.5rem 0.85rem; font-size: 0.875rem; color: var(--color-gray-600); border: 0 solid transparent; transition: transform 0.2s cubic-bezier(0.3, 1.8, 0.5, 1), background-color 0.15s, color 0.15s, box-shadow 0.15s; }
+.nav-item svg { width: 1rem; height: 1rem; flex: none; color: var(--color-gray-400); transition: color 0.15s; }
+.nav-item:hover { color: var(--color-gray-900); }
+.nav-item:hover svg { color: currentColor; }
+.nav-item.is-active svg { color: currentColor; }
+.nav-icon-btn { flex: none; display: grid; place-items: center; width: 2.1rem; height: 2.1rem; border-radius: 999px; color: var(--color-gray-500); transition: background-color 0.15s, color 0.15s, transform 0.15s; }
+.nav-icon-btn:hover { background: var(--color-gray-100); color: var(--color-gray-900); }
+
+html[data-theme="playful"] {
+  .nav-item { border-radius: 999px; font-weight: 800; }
+  .nav-item:hover { background: rgba(143, 114, 245, 0.13); transform: translateX(3px); }
+  .nav-item.is-active { color: #fff; background: linear-gradient(180deg, #9b7ff7, #7354e0); box-shadow: 0 4px 0 #5238b0, 0 10px 16px rgba(115, 84, 224, 0.28); text-shadow: 0 1px 0 rgba(50, 30, 120, 0.3); transform: none; }
+  .nav-title { font-weight: 800; }
+}
+html[data-theme="obsidian"] {
+  .nav-item { border-radius: 12px; }
+  .nav-item:hover { background: rgba(255, 255, 255, 0.08); }
+  .nav-item.is-active { color: #06231c; font-weight: 600; background: linear-gradient(135deg, #7dffcf, #5fb4ff); box-shadow: 0 8px 22px rgba(63, 208, 255, 0.25); }
+}
+html[data-theme="blocks"] {
+  .nav-item { border-radius: 999px; font-weight: 700; border-width: 2.5px; color: #111; }
+  .nav-item:hover { background: #fff; border-color: #111; }
+  .nav-item.is-active { background: #ffd23f; border-color: #111; box-shadow: 3px 3px 0 #111; }
+  .nav-title { font-weight: 700; color: #111; }
+}
+
+/* ── mobile bar and drawer ── */
+.mobile-bar { position: fixed; inset: 0 0 auto 0; z-index: 20; display: flex; align-items: center; gap: 0.75rem; height: 3rem; padding: 0 0.75rem; background: var(--color-surface-solid); border-bottom: 1px solid var(--color-gray-200); }
+.nav-drawer { position: fixed; left: 0; top: 0; z-index: 40; display: flex; flex-direction: column; width: 17rem; max-width: 86vw; height: 100%; background: var(--color-surface-solid); border-right: 1px solid var(--color-gray-200); transition: transform 0.22s ease-out; }
+html[data-theme="playful"] .mobile-bar { border-bottom: 0; box-shadow: 0 4px 0 rgba(120, 90, 160, 0.12); }
+html[data-theme="playful"] .nav-drawer { border-right: 0; border-radius: 0 30px 30px 0; box-shadow: 10px 0 40px rgba(80, 50, 120, 0.25); }
+html[data-theme="obsidian"] .mobile-bar { background: rgba(10, 11, 15, 0.7); -webkit-backdrop-filter: blur(22px); backdrop-filter: blur(22px); border-bottom-color: rgba(255, 255, 255, 0.08); }
+html[data-theme="blocks"] .mobile-bar { background: #f3ecdc; border-bottom: 3px solid #111; }
+html[data-theme="blocks"] .nav-drawer { background: #f3ecdc; border-right: 3px solid #111; }
+
+/* ───────────────────────────── Playful: the island ───────────────────────────── */
+.pf-rail { position: fixed; left: 16px; top: 16px; bottom: 16px; z-index: 10; width: 232px; flex-direction: column; border-radius: 34px; background: #fff; box-shadow: 0 10px 0 rgba(120, 90, 160, 0.14), 0 26px 44px rgba(120, 90, 160, 0.2), inset 0 -6px 0 rgba(120, 90, 160, 0.07), inset 0 5px 0 rgba(255, 255, 255, 0.9); overflow: hidden; }
+
+/* ───────────────────────────── Obsidian: top bar + dock ───────────────────────────── */
+.ob-top { position: fixed; inset: 0 0 auto 0; z-index: 20; align-items: center; gap: 1rem; height: 60px; padding: 0 28px; background: rgba(7, 8, 11, 0.55); -webkit-backdrop-filter: blur(22px) saturate(140%); backdrop-filter: blur(22px) saturate(140%); border-bottom: 1px solid rgba(255, 255, 255, 0.07); }
+.ob-cmd { flex: 1; max-width: 420px; margin: 0 auto; display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; padding: 8px 12px 8px 14px; border-radius: 12px; background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.1); color: #8b8d9a; font-size: 13px; transition: border-color 0.15s, background-color 0.15s; }
+.ob-cmd:hover { border-color: rgba(255, 255, 255, 0.26); background: rgba(255, 255, 255, 0.09); color: #cfd0da; }
+.ob-kbd { font: 600 11px var(--font-mono); padding: 2px 6px; border-radius: 6px; background: rgba(255, 255, 255, 0.1); color: #cfd0da; }
+.ob-live { display: flex; align-items: center; gap: 7px; font-size: 12px; color: #7dffcf; white-space: nowrap; }
+.ob-live i { width: 7px; height: 7px; border-radius: 50%; background: #7dffcf; box-shadow: 0 0 12px #7dffcf; animation: pulse-dot 1.6s infinite; }
+.ob-live.is-busy i { animation-duration: 0.5s; }
+.ob-user { max-width: 12rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: #b3b7c7; }
+
+.ob-dock { position: fixed; left: 50%; bottom: 22px; z-index: 20; transform: translateX(-50%); align-items: center; gap: 4px; padding: 8px; border-radius: 22px; background: rgba(30, 32, 40, 0.6); -webkit-backdrop-filter: blur(30px); backdrop-filter: blur(30px); border: 1px solid rgba(255, 255, 255, 0.16); box-shadow: 0 20px 50px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.2); }
+.ob-dock a { position: relative; display: flex; align-items: center; justify-content: center; gap: 8px; min-width: 46px; height: 46px; padding: 0 13px; border-radius: 14px; font-size: 13px; font-weight: 600; color: #a6a8b6; white-space: nowrap; transition: transform 0.18s cubic-bezier(0.3, 1.6, 0.5, 1), background-color 0.15s, color 0.15s; }
+.ob-dock a svg { width: 19px; height: 19px; flex: none; }
+.ob-dock a:hover { transform: translateY(-7px) scale(1.1); background: rgba(255, 255, 255, 0.1); color: #fff; }
+.ob-dock a.is-active { padding: 0 16px; color: #06231c; background: linear-gradient(135deg, #7dffcf, #5fb4ff); box-shadow: 0 8px 26px rgba(63, 208, 255, 0.35); }
+.ob-dock a.is-active:hover { transform: translateY(-3px); }
+.ob-dock .ob-tip { position: absolute; left: 50%; bottom: calc(100% + 12px); transform: translate(-50%, 6px); padding: 4px 9px; border-radius: 8px; background: rgba(20, 22, 29, 0.95); border: 1px solid rgba(255, 255, 255, 0.14); color: #ecedf2; font-size: 12px; font-weight: 500; opacity: 0; pointer-events: none; transition: opacity 0.12s, transform 0.12s; }
+.ob-dock a:hover .ob-tip, .ob-dock a:focus-visible .ob-tip { opacity: 1; transform: translate(-50%, 0); }
+.ob-dock a.is-active .ob-tip { display: none; }
+.ob-dock .ob-sep { width: 1px; height: 24px; margin: 0 5px; background: rgba(255, 255, 255, 0.14); }
+
+/* command palette */
+.cmdk { position: fixed; inset: 0; z-index: 60; display: flex; align-items: flex-start; justify-content: center; padding: 14vh 1rem 0; }
+.cmdk-panel { position: relative; width: 100%; max-width: 560px; overflow: hidden; }
+.cmdk-input { width: 100%; padding: 16px 18px; background: transparent; border: 0; border-bottom: 1px solid var(--color-gray-200); font-size: 15px; color: var(--color-gray-900); }
+.cmdk-input:focus { outline: none; }
+.cmdk-input::placeholder { color: var(--color-gray-400); }
+.cmdk-list { max-height: 46vh; overflow-y: auto; padding: 6px; }
+.cmdk-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 12px; border-radius: 10px; text-align: left; font-size: 14px; color: var(--color-gray-700); }
+.cmdk-row svg { width: 16px; height: 16px; flex: none; color: var(--color-gray-400); }
+.cmdk-row small { margin-left: auto; font-size: 12px; color: var(--color-gray-400); }
+.cmdk-row.is-on { background: var(--color-gray-100); color: var(--color-gray-950); }
+.cmdk-row.is-on svg { color: #7dffcf; }
+
+/* ───────────────────────────── Blocks: folder tabs ───────────────────────────── */
+.bk-head { align-items: flex-end; gap: 12px; padding: 14px 24px 0; border-bottom: 3px solid #111; }
+.bk-head .wordmark { padding-bottom: 12px; }
+.bk-tabs { flex: 1; min-width: 0; display: flex; align-items: flex-end; gap: 4px; overflow-x: auto; padding: 10px 2px 0; scrollbar-width: none; }
+.bk-tabs::-webkit-scrollbar { display: none; }
+.bk-tab { flex: none; display: flex; align-items: center; gap: 6px; margin-top: 8px; padding: 8px 11px 8px; border: 3px solid #111; border-bottom: 0; border-radius: 14px 14px 0 0; background: var(--tab); color: var(--tab-ink, #111); font-weight: 700; font-size: 13px; white-space: nowrap; transition: margin-top 0.14s cubic-bezier(0.3, 1.6, 0.5, 1), padding-bottom 0.14s cubic-bezier(0.3, 1.6, 0.5, 1); }
+/* Eleven tabs have to fit across a laptop screen, so only the current one carries its icon */
+.bk-tab svg { display: none; width: 15px; height: 15px; flex: none; }
+.bk-tab.is-active svg { display: block; }
+.bk-tab:hover { margin-top: 3px; padding-bottom: 13px; }
+.bk-tab.is-active { margin-top: 0; padding: 10px 15px 14px; font-size: 14px; box-shadow: inset 0 -5px 0 #111; }
+.bk-acct { flex: none; display: flex; align-items: center; gap: 8px; padding-bottom: 9px; font-size: 13px; font-weight: 700; }
+.bk-acct span { max-width: 7.5rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bk-acct button { display: grid; place-items: center; width: 34px; height: 34px; border: 2.5px solid #111; border-radius: 50%; background: #fff; box-shadow: 2px 2px 0 #111; transition: transform 0.12s, box-shadow 0.12s; }
+.bk-acct button:hover { transform: translate(-1px, -1px); box-shadow: 4px 4px 0 #111; background: #ffd23f; }
+.bk-acct button:active { transform: translate(2px, 2px); box-shadow: 0 0 0 #111; }
+
+/* ───────────────────────────── Disky, the mascot ───────────────────────────── */
+/* Sized in em so one drawing serves the sidebar (tiny) and the dashboard (large) */
+.disky { position: relative; flex: none; width: 13em; height: 13.5em; animation: disky-bob 2.6s ease-in-out infinite; }
+@keyframes disky-bob { 50% { transform: translateY(-0.7em) rotate(-2deg); } }
+.disky-body { position: absolute; inset: 0 0.5em 1.5em; border-radius: 2.7em; background: linear-gradient(160deg, #8ff0d2, #42cfae); box-shadow: inset 0 -0.9em 0 rgba(0, 90, 70, 0.18), inset 0 0.6em 0 rgba(255, 255, 255, 0.5), 0 1.3em 2em rgba(40, 160, 130, 0.35); }
+.disky-slot { position: absolute; left: 50%; top: 1.3em; width: 6em; height: 0.7em; margin-left: -3em; border-radius: 0.45em; background: rgba(0, 80, 60, 0.28); }
+.disky-eye { position: absolute; top: 4.2em; width: 2.7em; height: 3.1em; border-radius: 50%; background: #fff; box-shadow: inset 0 -0.25em 0 rgba(0, 0, 0, 0.08); overflow: hidden; animation: disky-blink 4.5s infinite; }
+.disky-eye.l { left: 2.9em; }
+.disky-eye.r { right: 2.9em; }
+@keyframes disky-blink { 0%, 94%, 100% { transform: scaleY(1); } 97% { transform: scaleY(0.08); } }
+.disky-pupil { position: absolute; left: 50%; top: 50%; width: 1.3em; height: 1.3em; margin: -0.65em; border-radius: 50%; background: #2b2340; }
+.disky-pupil::after { content: ""; position: absolute; right: 0.2em; top: 0.2em; width: 0.4em; height: 0.4em; border-radius: 50%; background: #fff; }
+.disky-mouth { position: absolute; left: 50%; top: 8em; width: 2.2em; height: 1.1em; margin-left: -1.1em; border-radius: 0 0 2.2em 2.2em; background: #2b2340; transition: all 0.3s; }
+.disky-cheek { position: absolute; top: 7.5em; width: 1.3em; height: 0.8em; border-radius: 50%; background: #ff9fb5; opacity: 0.8; }
+.disky-cheek.l { left: 1.7em; }
+.disky-cheek.r { right: 1.7em; }
+.disky-arm { position: absolute; top: 6.5em; width: 1.7em; height: 3.5em; border-radius: 1em; background: #42cfae; box-shadow: inset 0 -0.4em 0 rgba(0, 90, 70, 0.18); }
+.disky-arm.l { left: -0.6em; transform: rotate(18deg); }
+.disky-arm.r { right: -0.6em; transform: rotate(-18deg); transform-origin: 50% 10%; }
+.disky-wave .disky-arm.r { animation: disky-wave 1.2s ease-in-out infinite; }
+@keyframes disky-wave { 0%, 100% { transform: rotate(-150deg); } 50% { transform: rotate(-115deg); } }
+.disky-shadow { position: absolute; left: 2em; right: 2em; bottom: 0; height: 1.1em; border-radius: 50%; background: rgba(90, 60, 130, 0.2); animation: disky-shadow 2.6s ease-in-out infinite; }
+@keyframes disky-shadow { 50% { transform: scale(0.82); } }
+.disky-drop { display: none; position: absolute; right: 1.6em; top: 2.6em; width: 0.9em; height: 1.3em; border-radius: 50% 50% 50% 50% / 62% 62% 38% 38%; background: #9bdcff; box-shadow: inset -0.15em -0.15em 0 rgba(0, 90, 160, 0.2); animation: disky-drop 1.4s ease-in infinite; }
+@keyframes disky-drop { 0% { transform: translateY(0); opacity: 0; } 20% { opacity: 1; } 100% { transform: translateY(2.2em); opacity: 0; } }
+
+/* worried: something wants a look. A flat mouth and a bead of sweat. */
+.disky-worried .disky-mouth { top: 8.4em; width: 1.8em; height: 0.36em; margin-left: -0.9em; border-radius: 0.3em; transform: rotate(-6deg); }
+.disky-worried .disky-drop { display: block; }
+/* alarmed: something is down. Round mouth, both arms up, a quick shake. */
+.disky-alarmed { animation: disky-shake 0.5s ease-in-out infinite; }
+@keyframes disky-shake { 0%, 100% { transform: translateX(0) rotate(0); } 25% { transform: translateX(-0.25em) rotate(-2deg); } 75% { transform: translateX(0.25em) rotate(2deg); } }
+.disky-alarmed .disky-mouth { top: 7.9em; width: 1.4em; height: 1.7em; margin-left: -0.7em; border-radius: 50%; }
+.disky-alarmed .disky-arm.l { transform-origin: 50% 10%; transform: rotate(150deg); }
+.disky-alarmed .disky-arm.r { transform: rotate(-150deg); }
+.disky-alarmed .disky-drop { display: block; }

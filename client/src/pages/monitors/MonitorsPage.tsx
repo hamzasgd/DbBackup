@@ -21,8 +21,8 @@ export default function MonitorsPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center gap-4">
         <div className="flex-1">
-          <h1 className="flex items-center gap-2 text-2xl font-bold text-gray-900">
-            <Activity className="h-6 w-6 text-blue-600" />Monitors
+          <h1 className="flex items-center gap-2 text-xl font-semibold tracking-tight text-gray-900">
+            <Activity className="h-6 w-6 text-brand-600" />Monitors
           </h1>
           <p className="mt-0.5 text-sm text-gray-500">
             Read on every heartbeat for the connections that have it on. A change of level is sent to your notification channels.
@@ -33,7 +33,7 @@ export default function MonitorsPage() {
             <span className="text-red-600">{counts.critical} critical</span>
             <span className="text-amber-600">{counts.warning} warning</span>
             <span className="text-gray-500">{counts.unknown} unknown</span>
-            <span className="text-emerald-600">{counts.ok} OK</span>
+            <span className="text-green-600">{counts.ok} OK</span>
           </div>
         )}
         <label className="flex items-center gap-2 text-sm text-gray-600">
@@ -55,7 +55,7 @@ export default function MonitorsPage() {
           ) : (
             <table className="w-full text-sm">
               <thead>
-                <tr className="border-b border-gray-100 text-left text-xs uppercase tracking-wide text-gray-400">
+                <tr className="border-b border-gray-100 text-left text-xs text-gray-400">
                   <th className="px-4 py-2 font-medium">Level</th>
                   <th className="px-4 py-2 font-medium">Connection</th>
                   <th className="px-4 py-2 font-medium">Monitor</th>
@@ -75,7 +75,7 @@ export default function MonitorsPage() {
                     </td>
                     <td className="px-4 py-2.5">
                       {m.connection && (
-                        <Link to={`/connections/${m.connection.id}/info`} onClick={(e) => e.stopPropagation()} className="text-gray-800 hover:text-blue-600">
+                        <Link to={`/connections/${m.connection.id}/info`} onClick={(e) => e.stopPropagation()} className="text-gray-800 hover:text-brand-600">
                           {m.connection.name}
                         </Link>
                       )}

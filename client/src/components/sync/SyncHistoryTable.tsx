@@ -1,10 +1,11 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Clock, CheckCircle, XCircle, ChevronDown, ChevronUp } from 'lucide-react'
+import { CheckCircle, XCircle, ChevronDown, ChevronUp } from 'lucide-react'
 import { syncApi } from '../../services/sync.service'
 import { Card, CardContent } from '../ui/Card'
 import { Skeleton } from '../ui/Skeleton'
 import { Badge } from '../ui/Badge'
+import { EmptyState } from '../ui/EmptyState'
 
 interface SyncHistoryTableProps {
   configId: string
@@ -76,15 +77,7 @@ export function SyncHistoryTable({ configId }: SyncHistoryTableProps) {
 
   if (history.length === 0) {
     return (
-      <Card>
-        <CardContent className="p-12 text-center">
-          <Clock className="h-12 w-12 text-gray-300 mx-auto mb-4" />
-          <h3 className="text-lg font-medium text-gray-900 mb-2">No sync history yet</h3>
-          <p className="text-sm text-gray-500">
-            Sync history will appear here after the first sync execution
-          </p>
-        </CardContent>
-      </Card>
+      <EmptyState title="No sync history yet">It appears here after the first sync runs.</EmptyState>
     )
   }
 
@@ -97,30 +90,30 @@ export function SyncHistoryTable({ configId }: SyncHistoryTableProps) {
             <table className="w-full">
               <thead className="bg-gray-50 border-b border-gray-200">
                 <tr>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500">
                     Start Time
                   </th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500">
                     End Time
                   </th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500">
                     Duration
                   </th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500">
                     Status
                   </th>
-                  <th className="px-6 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">
+                  <th className="px-6 py-3 text-right text-xs font-medium text-gray-500">
                     Rows Synced
                   </th>
-                  <th className="px-6 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">
+                  <th className="px-6 py-3 text-right text-xs font-medium text-gray-500">
                     Conflicts
                   </th>
-                  <th className="px-6 py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider">
+                  <th className="px-6 py-3 text-center text-xs font-medium text-gray-500">
                     Details
                   </th>
                 </tr>
               </thead>
-              <tbody className="bg-white divide-y divide-gray-200">
+              <tbody className="bg-surface divide-y divide-gray-200">
                 {displayedHistory.map((entry) => {
                   const isExpanded = expandedRows.has(entry.id)
                   const hasError = entry.status === 'FAILED' && entry.errorMessage
@@ -160,7 +153,7 @@ export function SyncHistoryTable({ configId }: SyncHistoryTableProps) {
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900 text-right">
                         {entry.conflictsDetected > 0 ? (
-                          <span className="text-yellow-600 font-medium">
+                          <span className="text-amber-600 font-medium">
                             {entry.conflictsDetected}
                           </span>
                         ) : (
@@ -245,7 +238,7 @@ export function SyncHistoryTable({ configId }: SyncHistoryTableProps) {
                     </div>
                     <div>
                       <p className="text-gray-500 text-xs">Conflicts</p>
-                      <p className={`font-medium ${entry.conflictsDetected > 0 ? 'text-yellow-600' : 'text-gray-400'}`}>
+                      <p className={`font-medium ${entry.conflictsDetected > 0 ? 'text-amber-600' : 'text-gray-400'}`}>
                         {entry.conflictsDetected}
                       </p>
                     </div>
@@ -289,7 +282,7 @@ export function SyncHistoryTable({ configId }: SyncHistoryTableProps) {
         <div className="text-center">
           <button
             onClick={() => setDisplayCount(prev => prev + 10)}
-            className="px-4 py-2 text-sm font-medium text-blue-600 hover:text-blue-700 hover:bg-blue-50 rounded-lg transition-colors"
+            className="px-4 py-2 text-sm font-medium text-brand-600 hover:text-brand-700 hover:bg-brand-50 rounded-lg transition-colors"
           >
             Load More
           </button>

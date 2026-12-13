@@ -5,13 +5,14 @@ import { migrationsApi, type Migration, type MigrationVerificationResult } from 
 import { connectionsApi } from '../../services/connections.service'
 import { toast } from '../../store/toast.store'
 import { Button } from '../../components/ui/Button'
-import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/Card'
+import { Card, CardHeader, CardTitle } from '../../components/ui/Card'
 import { Modal } from '../../components/ui/Modal'
 import { Badge } from '../../components/ui/Badge'
 import { dbTypeLabel } from '../../lib/utils'
 import { cn } from '../../lib/utils'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { TableSkeleton } from '../../components/ui/Skeleton'
+import { EmptyState } from '../../components/ui/EmptyState'
 import {
   ActiveMigrationCard,
   MigrationHistoryTable,
@@ -108,44 +109,44 @@ export default function MigrationsPage() {
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-bold text-gray-900 flex items-center gap-2">
-            <ArrowLeftRight className="h-6 w-6 text-blue-600" />
+          <h1 className="text-xl font-semibold tracking-tight text-gray-900 flex items-center gap-2">
+            <ArrowLeftRight className="h-6 w-6 text-brand-600" />
             Migrations
           </h1>
-          <p className="text-gray-500 mt-1">Copy data between databases, across engines</p>
+          <p className="mt-1 text-sm text-gray-500">Copy data between databases, across engines</p>
         </div>
         <div className="flex gap-2">
           <Button variant="outline" size="sm" onClick={() => refetch()}>
             <RefreshCw className="h-4 w-4" />
           </Button>
           <Button onClick={() => setModalOpen(true)} disabled={connections.length < 2}>
-            <Plus className="h-4 w-4" />New Migration
+            <Plus className="h-4 w-4" />New migration
           </Button>
         </div>
       </div>
 
       {connections.length < 2 && (
-        <div className="bg-yellow-50 border border-yellow-200 rounded-xl p-4 text-sm text-yellow-800">
-          ⚠️ You need at least 2 connections to run a migration. Add more connections first.
+        <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 text-sm text-amber-800">
+          You need at least 2 connections to run a migration. Add more connections first.
         </div>
       )}
 
       {isLoading && <TableSkeleton rows={4} cols={6} />}
 
       {!isLoading && migrations.length === 0 && (
-        <Card>
-          <CardContent className="text-center py-16">
-            <ArrowLeftRight className="h-12 w-12 text-gray-300 mx-auto mb-4" />
-            <p className="text-gray-500 font-medium">No migrations yet</p>
-            <p className="text-gray-400 text-sm mt-1">Start a migration to copy data between databases</p>
-            <Button size="sm" className="mt-4" onClick={() => setModalOpen(true)} disabled={connections.length < 2}>
-              <Plus className="h-4 w-4" />New Migration
-            </Button>
-            {connections.length < 2 && (
-              <p className="text-xs text-gray-400 mt-2">Needs at least two connections</p>
-            )}
-          </CardContent>
-        </Card>
+        <EmptyState
+          title="No migrations yet"
+          action={
+            <>
+              <Button size="sm" onClick={() => setModalOpen(true)} disabled={connections.length < 2}>
+                <Plus className="h-4 w-4" />New migration
+              </Button>
+              {connections.length < 2 && <span className="text-xs text-gray-500">Needs at least two connections</span>}
+            </>
+          }
+        >
+          A migration copies tables and rows from one connection into another.
+        </EmptyState>
       )}
 
       {/* Active / Running migrations */}
@@ -156,7 +157,7 @@ export default function MigrationsPage() {
       {/* History */}
       {migrations.filter(m => m.status === 'COMPLETED' || m.status === 'FAILED').length > 0 && (
         <Card>
-          <CardHeader><CardTitle>Migration History</CardTitle></CardHeader>
+          <CardHeader><CardTitle>Migration history</CardTitle></CardHeader>
           <div className="overflow-x-auto scroll-shadow-x">
             <MigrationHistoryTable
               migrations={migrations.filter(m => m.status === 'COMPLETED' || m.status === 'FAILED')}
@@ -174,17 +175,17 @@ export default function MigrationsPage() {
       )}
 
       {/* New Migration Modal */}
-      <Modal open={modalOpen} onClose={() => setModalOpen(false)} title="New Migration">
+      <Modal open={modalOpen} onClose={() => setModalOpen(false)} title="New migration">
         <div className="space-y-4">
-          <div className="bg-blue-50 border border-blue-200 rounded-lg p-3 text-sm text-blue-800">
+          <div className="bg-brand-50 border border-brand-200 rounded-lg p-3 text-sm text-brand-800">
             ℹ️ Migration will copy all tables and data from the source to the target database.
             Existing tables on the target will be replaced.
           </div>
 
           <div>
-            <label className="text-sm font-medium text-gray-700">Source Connection</label>
+            <label className="text-sm font-medium text-gray-700">Source connection</label>
             <select
-              className="mt-1 w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className="mt-1 w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500"
               value={sourceId}
               onChange={e => { setSourceId(e.target.value); setTargetId('') }}
             >
@@ -200,10 +201,10 @@ export default function MigrationsPage() {
           </div>
 
           <div>
-            <label className="text-sm font-medium text-gray-700">Target Connection</label>
+            <label className="text-sm font-medium text-gray-700">Target connection</label>
             <select
               className={cn(
-                'mt-1 w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500',
+                'mt-1 w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500',
                 !sourceId ? 'border-gray-200 bg-gray-50 text-gray-400 cursor-not-allowed' : 'border-gray-300'
               )}
               value={targetId}
@@ -222,7 +223,7 @@ export default function MigrationsPage() {
             <input
               type="number"
               className={cn(
-                'mt-1 w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500',
+                'mt-1 w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500',
                 usesRowBatching ? 'border-gray-300' : 'border-gray-200 bg-gray-50 text-gray-400 cursor-not-allowed'
               )}
               value={batchSize}
@@ -263,7 +264,7 @@ export default function MigrationsPage() {
             <label className="text-sm font-medium text-gray-700">Notes (optional)</label>
             <textarea
               rows={2}
-              className="mt-1 w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className="mt-1 w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500"
               placeholder="e.g. Migrating production to staging…"
               value={notes}
               onChange={e => setNotes(e.target.value)}
@@ -277,7 +278,7 @@ export default function MigrationsPage() {
               loading={createMutation.isPending}
               disabled={!sourceId || !targetId}
             >
-              <ArrowLeftRight className="h-4 w-4" />Start Migration
+              <ArrowLeftRight className="h-4 w-4" />Start migration
             </Button>
           </div>
         </div>
@@ -287,7 +288,7 @@ export default function MigrationsPage() {
         open={deleteTarget !== null}
         onClose={() => setDeleteTarget(null)}
         onConfirm={() => { if (deleteTarget) { deleteMutation.mutate(deleteTarget); setDeleteTarget(null) } }}
-        title="Delete Migration"
+        title="Delete migration"
         description="This will permanently remove this migration record."
         confirmLabel="Delete"
         variant="danger"
@@ -297,7 +298,7 @@ export default function MigrationsPage() {
       <Modal
         open={verificationOpen}
         onClose={() => setVerificationOpen(false)}
-        title="Migration Verification"
+        title="Migration verification"
         className="max-w-4xl"
       >
         {!verification ? null : (
@@ -331,7 +332,7 @@ export default function MigrationsPage() {
                 <p className="font-semibold text-gray-800">{verification.missingIndexCount}</p>
               </div>
               <div className="bg-gray-50 rounded p-2">
-                <p className="text-gray-500 text-xs">Index Def Mismatches</p>
+                <p className="text-gray-500 text-xs">Index def mismatches</p>
                 <p className="font-semibold text-gray-800">{verification.indexDefinitionMismatchCount}</p>
               </div>
               <div className="bg-gray-50 rounded p-2">
@@ -352,7 +353,7 @@ export default function MigrationsPage() {
 
             {verification.schemaErrors.length > 0 && (
               <div>
-                <p className="text-sm font-medium text-red-700 mb-1">Schema Errors</p>
+                <p className="text-sm font-medium text-red-700 mb-1">Schema errors</p>
                 <ul className="text-xs text-red-600 space-y-1 max-h-28 overflow-y-auto pr-1">
                   {verification.schemaErrors.map((err) => (
                     <li key={err}>• {err}</li>
@@ -369,7 +370,7 @@ export default function MigrationsPage() {
                       <th className="text-left px-3 py-2">Table</th>
                       <th className="text-left px-3 py-2">Rows (src -&gt; dst)</th>
                       <th className="text-left px-3 py-2">Missing Idx</th>
-                      <th className="text-left px-3 py-2">Extra Idx</th>
+                      <th className="text-left px-3 py-2">Extra idx</th>
                       <th className="text-left px-3 py-2">Idx Def</th>
                       <th className="text-left px-3 py-2">Col Profile</th>
                       <th className="text-left px-3 py-2">Row Hash</th>
@@ -422,7 +423,7 @@ export default function MigrationsPage() {
           setTableVerifyTarget(null)
           setSelectedVerifyTable('')
         }}
-        title="Verify Specific Table"
+        title="Verify specific table"
       >
         <div className="space-y-4">
           <p className="text-sm text-gray-600">
@@ -432,7 +433,7 @@ export default function MigrationsPage() {
           <div>
             <label className="text-sm font-medium text-gray-700">Table</label>
             <select
-              className="mt-1 w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className="mt-1 w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500"
               value={selectedVerifyTable}
               onChange={e => setSelectedVerifyTable(e.target.value)}
               disabled={isLoadingVerifyTables || verifyMutation.isPending}

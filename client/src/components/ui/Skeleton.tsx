@@ -17,7 +17,7 @@ export function Skeleton({ className }: SkeletonProps) {
 
 export function CardSkeleton() {
   return (
-    <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-6 space-y-3">
+    <div className="card p-6 space-y-3">
       <Skeleton className="h-4 w-1/3" />
       <Skeleton className="h-3 w-2/3" />
       <Skeleton className="h-3 w-1/2" />
@@ -31,7 +31,7 @@ export function CardSkeleton() {
 
 export function TableSkeleton({ rows = 5, cols = 5 }: { rows?: number; cols?: number }) {
   return (
-    <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
+    <div className="card overflow-hidden">
       <div className="px-6 py-4 border-b border-gray-100">
         <Skeleton className="h-5 w-32" />
       </div>
@@ -56,12 +56,10 @@ export function TableSkeleton({ rows = 5, cols = 5 }: { rows?: number; cols?: nu
 
 export function StatCardSkeleton() {
   return (
-    <div className="bg-white rounded-xl border border-gray-200 shadow-sm px-6 py-4 flex items-center gap-4">
-      <Skeleton className="h-11 w-11 rounded-xl" />
-      <div className="space-y-2">
-        <Skeleton className="h-6 w-12" />
-        <Skeleton className="h-3 w-20" />
-      </div>
+    <div className="card px-5 py-4 space-y-3">
+      <Skeleton className="h-3 w-20" />
+      <Skeleton className="h-6 w-14" />
+      <Skeleton className="h-3 w-28" />
     </div>
   )
 }

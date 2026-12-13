@@ -45,9 +45,9 @@ export default function TableDetailsPage() {
           <ArrowLeft className="h-5 w-5" />
         </button>
         <div className="flex-1 min-w-0">
-          <h1 className="text-2xl font-bold text-gray-900 flex items-center gap-2">
-            <Table2 className="h-6 w-6 text-blue-600" />
-            <span className="font-mono truncate">{decodedTableName || 'Table Details'}</span>
+          <h1 className="text-xl font-semibold tracking-tight text-gray-900 flex items-center gap-2">
+            <Table2 className="h-6 w-6 text-brand-600" />
+            <span className="font-mono truncate">{decodedTableName || 'Table details'}</span>
           </h1>
           {info && <p className="text-sm text-gray-500 mt-0.5">Database: <span className="font-mono">{info.database}</span></p>}
         </div>
@@ -62,14 +62,14 @@ export default function TableDetailsPage() {
       </div>
 
       {isLoading && (
-        <div className="bg-white border border-gray-200 rounded-xl shadow-sm flex flex-col items-center justify-center py-24 gap-3">
-          <RefreshCw className="h-8 w-8 text-blue-400 animate-spin" />
+        <div className="card flex flex-col items-center justify-center py-24 gap-3">
+          <RefreshCw className="h-8 w-8 text-brand-400 animate-spin" />
           <p className="text-sm text-gray-500">Loading table metadata...</p>
         </div>
       )}
 
       {isError && (
-        <div className="bg-white border border-gray-200 rounded-xl shadow-sm flex flex-col items-center justify-center py-20 gap-3">
+        <div className="card flex flex-col items-center justify-center py-20 gap-3">
           <AlertCircle className="h-10 w-10 text-red-400" />
           <p className="text-sm font-medium text-gray-700">Failed to load table details</p>
           <p className="text-xs text-gray-400 font-mono max-w-sm text-center">
@@ -81,7 +81,7 @@ export default function TableDetailsPage() {
       )}
 
       {!isLoading && !isError && !table && (
-        <div className="bg-white border border-gray-200 rounded-xl shadow-sm flex flex-col items-center justify-center py-20 gap-3">
+        <div className="card flex flex-col items-center justify-center py-20 gap-3">
           <AlertCircle className="h-10 w-10 text-amber-400" />
           <p className="text-sm font-medium text-gray-700">Table not found</p>
           <p className="text-xs text-gray-400">The table may have been renamed or removed.</p>
@@ -91,45 +91,45 @@ export default function TableDetailsPage() {
       {table && (
         <>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-4">
-            <div className="bg-white border border-gray-200 rounded-xl px-4 py-3 shadow-sm">
-              <p className="text-xs text-gray-500 uppercase tracking-wide">Rows</p>
+            <div className="card px-4 py-3">
+              <p className="text-xs text-gray-500">Rows</p>
               <p className="text-sm font-semibold text-gray-800 flex items-center gap-1 mt-1">
                 <Rows3 className="h-4 w-4 text-gray-500" /> {table.rowCountEstimated && '~'}{table.rowCount.toLocaleString()}
-                {table.rowCountEstimated && <span className="text-[11px] font-normal text-gray-400">(estimate)</span>}
+                {table.rowCountEstimated && <span className="text-xs font-normal text-gray-400">(estimate)</span>}
               </p>
             </div>
-            <div className="bg-white border border-gray-200 rounded-xl px-4 py-3 shadow-sm">
-              <p className="text-xs text-gray-500 uppercase tracking-wide">Physical</p>
+            <div className="card px-4 py-3">
+              <p className="text-xs text-gray-500">Physical</p>
               <p className="text-sm font-semibold text-gray-800 flex items-center gap-1 mt-1">
                 <HardDrive className="h-4 w-4 text-gray-500" /> {formatBytes(table.sizeBytes)}
               </p>
             </div>
-            <div className="bg-white border border-gray-200 rounded-xl px-4 py-3 shadow-sm">
-              <p className="text-xs text-gray-500 uppercase tracking-wide">Logical</p>
+            <div className="card px-4 py-3">
+              <p className="text-xs text-gray-500">Logical</p>
               <p className="text-sm font-semibold text-gray-800 mt-1">{formatBytes(table.logicalSizeBytes)}</p>
             </div>
-            <div className="bg-white border border-gray-200 rounded-xl px-4 py-3 shadow-sm">
-              <p className="text-xs text-gray-500 uppercase tracking-wide">Primary Key</p>
+            <div className="card px-4 py-3">
+              <p className="text-xs text-gray-500">Primary key</p>
               <p className="text-sm font-semibold text-gray-800 mt-1">{table.primaryKeyColumns.length || 0}</p>
             </div>
-            <div className="bg-white border border-gray-200 rounded-xl px-4 py-3 shadow-sm">
-              <p className="text-xs text-gray-500 uppercase tracking-wide">Indexes</p>
+            <div className="card px-4 py-3">
+              <p className="text-xs text-gray-500">Indexes</p>
               <p className="text-sm font-semibold text-gray-800 mt-1">{regularIndexes.length}</p>
             </div>
-            <div className="bg-white border border-gray-200 rounded-xl px-4 py-3 shadow-sm">
-              <p className="text-xs text-gray-500 uppercase tracking-wide">Foreign Keys</p>
+            <div className="card px-4 py-3">
+              <p className="text-xs text-gray-500">Foreign keys</p>
               <p className="text-sm font-semibold text-gray-800 mt-1">{table.foreignKeys.length}</p>
             </div>
           </div>
 
-          <div className="bg-white border border-gray-200 rounded-xl shadow-sm overflow-hidden">
+          <div className="card overflow-hidden">
             <div className="px-6 py-4 border-b border-gray-100">
               <h2 className="text-sm font-semibold text-gray-900">Columns ({table.columns.length})</h2>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-xs">
                 <thead>
-                  <tr className="bg-gray-50 border-b border-gray-100 text-gray-500 uppercase tracking-wide">
+                  <tr className="bg-gray-50 border-b border-gray-100 text-gray-500">
                     <th className="text-left px-4 py-2 font-medium">Name</th>
                     <th className="text-left px-4 py-2 font-medium">Type</th>
                     <th className="text-left px-4 py-2 font-medium">Nullable</th>
@@ -139,9 +139,9 @@ export default function TableDetailsPage() {
                 </thead>
                 <tbody className="divide-y divide-gray-50">
                   {table.columns.map((col) => (
-                    <tr key={col.name} className="hover:bg-blue-50/40 transition-colors">
+                    <tr key={col.name} className="hover:bg-brand-50/40 transition-colors">
                       <td className="px-4 py-2 font-mono font-medium text-gray-800">{col.name}</td>
-                      <td className="px-4 py-2 font-mono text-blue-600">{col.type}</td>
+                      <td className="px-4 py-2 font-mono text-brand-600">{col.type}</td>
                       <td className="px-4 py-2 text-gray-700">{col.nullable ? 'YES' : 'NO'}</td>
                       <td className="px-4 py-2 font-mono text-gray-500">{col.defaultValue ?? '—'}</td>
                       <td className="px-4 py-2">
@@ -152,17 +152,17 @@ export default function TableDetailsPage() {
                             </span>
                           )}
                           {col.isUnique && !col.isPrimaryKey && (
-                            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-blue-100 text-blue-700 text-xs font-medium">
+                            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-brand-100 text-brand-700 text-xs font-medium">
                               <Hash className="h-2.5 w-2.5" /> UQ
                             </span>
                           )}
                           {col.isIndexed && !col.isPrimaryKey && !col.isUnique && (
-                            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-purple-100 text-purple-700 text-xs font-medium">
+                            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-gray-100 text-gray-700 text-xs font-medium">
                               <Hash className="h-2.5 w-2.5" /> IDX
                             </span>
                           )}
                           {col.isForeignKey && col.references && (
-                            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 text-xs font-medium">
+                            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-green-100 text-green-700 text-xs font-medium">
                               <Link2 className="h-2.5 w-2.5" /> FK -&gt; {col.references.table}.{col.references.column}
                             </span>
                           )}
@@ -176,9 +176,9 @@ export default function TableDetailsPage() {
           </div>
 
           <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
-            <div className="bg-white border border-gray-200 rounded-xl shadow-sm overflow-hidden">
+            <div className="card overflow-hidden">
               <div className="px-4 py-3 border-b border-gray-100">
-                <h3 className="text-sm font-semibold text-gray-900">Primary Key</h3>
+                <h3 className="text-sm font-semibold text-gray-900">Primary key</h3>
               </div>
               <div className="p-4">
                 {table.primaryKeyColumns.length === 0 ? (
@@ -193,7 +193,7 @@ export default function TableDetailsPage() {
               </div>
             </div>
 
-            <div className="bg-white border border-gray-200 rounded-xl shadow-sm overflow-hidden">
+            <div className="card overflow-hidden">
               <div className="px-4 py-3 border-b border-gray-100">
                 <h3 className="text-sm font-semibold text-gray-900">Unique Constraints</h3>
               </div>
@@ -209,9 +209,9 @@ export default function TableDetailsPage() {
               </div>
             </div>
 
-            <div className="bg-white border border-gray-200 rounded-xl shadow-sm overflow-hidden">
+            <div className="card overflow-hidden">
               <div className="px-4 py-3 border-b border-gray-100">
-                <h3 className="text-sm font-semibold text-gray-900">Foreign Keys</h3>
+                <h3 className="text-sm font-semibold text-gray-900">Foreign keys</h3>
               </div>
               <div className="p-4 space-y-2">
                 {table.foreignKeys.length === 0 ? (
@@ -226,14 +226,14 @@ export default function TableDetailsPage() {
             </div>
           </div>
 
-          <div className="bg-white border border-gray-200 rounded-xl shadow-sm overflow-hidden">
+          <div className="card overflow-hidden">
             <div className="px-6 py-4 border-b border-gray-100">
               <h2 className="text-sm font-semibold text-gray-900">Indexes ({regularIndexes.length})</h2>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-xs">
                 <thead>
-                  <tr className="bg-gray-50 border-b border-gray-100 text-gray-500 uppercase tracking-wide">
+                  <tr className="bg-gray-50 border-b border-gray-100 text-gray-500">
                     <th className="text-left px-4 py-2 font-medium">Name</th>
                     <th className="text-left px-4 py-2 font-medium">Columns</th>
                     <th className="text-left px-4 py-2 font-medium">Type</th>
@@ -241,11 +241,11 @@ export default function TableDetailsPage() {
                 </thead>
                 <tbody className="divide-y divide-gray-50">
                   {regularIndexes.map((idx) => (
-                    <tr key={idx.name} className="hover:bg-blue-50/40 transition-colors">
+                    <tr key={idx.name} className="hover:bg-brand-50/40 transition-colors">
                       <td className="px-4 py-2 font-mono text-gray-800">{idx.name}</td>
                       <td className="px-4 py-2 text-gray-700">{idx.columns.join(', ')}</td>
                       <td className="px-4 py-2">
-                        <span className="inline-flex items-center px-2 py-0.5 rounded bg-purple-100 text-purple-700 text-xs font-medium">INDEX</span>
+                        <span className="inline-flex items-center px-2 py-0.5 rounded bg-gray-100 text-gray-700 text-xs font-medium">INDEX</span>
                       </td>
                     </tr>
                   ))}

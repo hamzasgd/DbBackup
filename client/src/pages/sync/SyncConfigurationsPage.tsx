@@ -10,6 +10,7 @@ import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { CardSkeleton } from '../../components/ui/Skeleton'
 import { SyncStatusBadge } from '../../components/sync/SyncStatusBadge'
 import { SyncConfigForm } from '../../components/sync/SyncConfigForm'
+import { EmptyState } from '../../components/ui/EmptyState'
 
 export default function SyncConfigurationsPage() {
   const qc = useQueryClient()
@@ -106,11 +107,10 @@ export default function SyncConfigurationsPage() {
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-bold text-gray-900">Sync Configurations</h1>
-          <p className="text-gray-500 mt-1">Manage database synchronization configurations</p>
+          <h1 className="text-xl font-semibold tracking-tight text-gray-900">Sync configurations</h1>
         </div>
         <Button onClick={openCreate}>
-          <Plus className="h-4 w-4" />New Sync Configuration
+          <Plus className="h-4 w-4" />New sync configuration
         </Button>
       </div>
 
@@ -121,16 +121,10 @@ export default function SyncConfigurationsPage() {
       )}
 
       {!isLoading && configurations.length === 0 && (
-        <Card>
-          <CardContent className="text-center py-16">
-            <RefreshCw className="h-12 w-12 text-gray-300 mx-auto mb-4" />
-            <p className="text-gray-500 font-medium">No sync configurations yet</p>
-            <p className="text-gray-400 text-sm mt-1">Create your first sync configuration to get started</p>
-            <Button onClick={openCreate} className="mt-4">
-              <Plus className="h-4 w-4" />Add Sync Configuration
-            </Button>
-          </CardContent>
-        </Card>
+        <EmptyState
+          title="No sync configurations yet"
+          action={<Button size="sm" onClick={openCreate}><Plus className="h-4 w-4" />Add sync configuration</Button>}
+        />
       )}
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -149,7 +143,7 @@ export default function SyncConfigurationsPage() {
                   <CardTitle className="truncate">{config.name}</CardTitle>
                   {hasConflicts && (
                     <div title={`${conflictCount} unresolved conflict${conflictCount !== 1 ? 's' : ''}`}>
-                      <AlertTriangle className="h-4 w-4 text-yellow-500 shrink-0" />
+                      <AlertTriangle className="h-4 w-4 text-amber-500 shrink-0" />
                     </div>
                   )}
                   {hasFailures && (
@@ -220,7 +214,7 @@ export default function SyncConfigurationsPage() {
             deleteMutation.mutate(deleteTarget.id)
           } 
         }}
-        title="Delete Sync Configuration"
+        title="Delete sync configuration"
         description={
           <>
             Are you sure you want to delete <strong>{deleteTarget?.name}</strong>?

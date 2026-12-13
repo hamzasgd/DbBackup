@@ -5,12 +5,12 @@ import { backupsApi, restoreApi, type BackupFormat, type Backup } from '../../se
 import { connectionsApi } from '../../services/connections.service'
 import { toast } from '../../store/toast.store'
 import { Button } from '../../components/ui/Button'
-import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/Card'
+import { Card, CardHeader, CardTitle } from '../../components/ui/Card'
 import { Badge } from '../../components/ui/Badge'
 import { Modal } from '../../components/ui/Modal'
 import { Select } from '../../components/ui/Select'
 import { Input } from '../../components/ui/Input'
-import { formatBytes, formatDate, statusBadgeColor, dbTypeBadgeColor, dbTypeLabel, getApiErrorMessage } from '../../lib/utils'
+import { formatBytes, formatDate, statusBadgeColor, ENGINE_TAG, dbTypeLabel, getApiErrorMessage } from '../../lib/utils'
 import { useProgressSSE, type ProgressEvent } from '../../hooks/useProgressSSE'
 import { RestoresPanel, RestoreEvents, RestoreItem } from './RestoresPanel'
 import { isActiveRestore, liveRestore } from './restore-live'
@@ -21,6 +21,7 @@ import { liveProgress } from './live-progress'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { TableSkeleton } from '../../components/ui/Skeleton'
 import { useAuthStore } from '../../store/auth.store'
+import { EmptyState } from '../../components/ui/EmptyState'
 
 function startBackupDownload(backup: Backup) {
   const accessToken = useAuthStore.getState().accessToken
@@ -85,7 +86,7 @@ function VerifiedBadge({ backup }: { backup: Backup }) {
     )
   }
   return (
-    <span className="inline-flex items-center gap-1 text-xs text-yellow-600 font-medium">
+    <span className="inline-flex items-center gap-1 text-xs text-amber-600 font-medium">
       <ShieldAlert className="h-3.5 w-3.5" />Unverified
     </span>
   )
@@ -122,7 +123,8 @@ function BackupRow({
       const res = await backupsApi.verify(b.id)
       const { valid } = res.data.data
       onVerified()
-      toast.success(valid ? 'Backup verified successfully' : 'Backup verification failed')
+      if (valid) toast.success('Backup verified')
+      else toast.error('Backup verification failed')
     } catch {
       toast.error('Failed to verify backup')
     } finally {
@@ -150,7 +152,7 @@ function BackupRow({
       </td>
       <td className="px-6 py-3">
         <div className="flex items-center gap-2">
-          <Badge className={dbTypeBadgeColor(b.dbType)}>{dbTypeLabel(b.dbType)}</Badge>
+          <Badge className={ENGINE_TAG}>{dbTypeLabel(b.dbType)}</Badge>
           <span className="text-gray-600">{b.connection?.name ?? <em className="text-gray-400">no connection</em>}</span>
         </div>
       </td>
@@ -164,7 +166,7 @@ function BackupRow({
       <td className="px-6 py-3">
         <div className="space-y-1">
           <div className="flex items-center gap-2">
-            <Badge className={statusBadgeColor(b.status)}>{b.status}</Badge>
+            <Badge className={statusBadgeColor(b.status)}>{b.status.toLowerCase()}</Badge>
             {b.status === 'COMPLETED' && <VerifiedBadge backup={b} />}
             {b.status === 'COMPLETED' && b.lastDrill && (
               <span
@@ -225,7 +227,7 @@ function BackupRow({
                 onClick={handleVerify}
                 loading={verifying}
                 title={b.verified ? 'Re-verify backup integrity' : 'Verify backup integrity'}
-                className={b.verified ? 'text-green-600 hover:bg-green-50' : 'text-yellow-600 hover:bg-yellow-50'}
+                className={b.verified ? 'text-green-600 hover:bg-green-50' : 'text-amber-600 hover:bg-amber-50'}
               >
                 {!verifying && (b.verified
                   ? <ShieldCheck className="h-3.5 w-3.5" />
@@ -374,7 +376,7 @@ export default function BackupsPage() {
     }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['backups'] })
-      toast.success('Backup queued successfully')
+      toast.success('Backup queued')
       setTriggerModal(false)
     },
     onError: (e: unknown) => toast.error(getApiErrorMessage(e, 'Failed to trigger backup')),
@@ -441,13 +443,13 @@ export default function BackupsPage() {
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-bold text-gray-900">Backups</h1>
-          <p className="text-gray-500 mt-1">{total} total backup{total !== 1 ? 's' : ''}</p>
+          <h1 className="text-xl font-semibold tracking-tight text-gray-900">Backups</h1>
+          <p className="mt-1 text-sm text-gray-500">{total} total backup{total !== 1 ? 's' : ''}</p>
         </div>
         <div className="flex gap-2">
           <Button variant="outline" size="sm" onClick={() => refetch()}><RefreshCw className="h-4 w-4" /></Button>
           <Button variant="outline" size="sm" onClick={() => setPurgeOpen(true)} title="Delete backups that exceed the retention policy">
-            <Trash2 className="h-4 w-4" />Purge Old
+            <Trash2 className="h-4 w-4" />Purge old
           </Button>
           <Button onClick={() => {
             const first = connections[0]
@@ -456,7 +458,7 @@ export default function BackupsPage() {
             setBackupStrategy('TUNNEL')
             setTriggerModal(true)
           }}>
-            <Plus className="h-4 w-4" />New Backup
+            <Plus className="h-4 w-4" />New backup
           </Button>
         </div>
       </div>
@@ -469,7 +471,7 @@ export default function BackupsPage() {
         <div className="flex items-center gap-2">
           <Filter className="h-4 w-4 text-gray-400" />
           <select
-            className="text-sm border border-gray-200 rounded-lg px-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-blue-500"
+            className="text-sm border border-gray-200 rounded-lg px-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-brand-500"
             value={selectedConnection}
             onChange={(e) => setSelectedConnection(e.target.value)}
           >
@@ -487,12 +489,12 @@ export default function BackupsPage() {
             onClick={() => setStatusFilter(s)}
             className={`px-3 py-1.5 rounded-full text-xs font-medium border transition-colors ${
               statusFilter === s
-                ? 'bg-gray-900 text-white border-gray-900'
-                : 'bg-white text-gray-600 border-gray-200 hover:border-gray-300 hover:text-gray-800'
+                ? 'bg-ink text-on-ink border-ink'
+                : 'bg-surface text-gray-600 border-gray-200 hover:border-gray-300 hover:text-gray-800'
             }`}
           >
             {s === 'ALL' ? 'All' : s.charAt(0) + s.slice(1).toLowerCase()}
-            <span className={`ml-1.5 tabular-nums ${statusFilter === s ? 'text-gray-300' : 'text-gray-400'}`}>
+            <span className={`ml-1.5 tabular-nums ${statusFilter === s ? 'opacity-70' : 'text-gray-400'}`}>
               {statusCounts[s]}
             </span>
           </button>
@@ -502,27 +504,23 @@ export default function BackupsPage() {
       {isLoading && <TableSkeleton rows={5} cols={5} />}
 
       {!isLoading && backups.length === 0 && (
-        <Card>
-          <CardContent className="text-center py-16">
-            <HardDrive className="h-12 w-12 text-gray-300 mx-auto mb-4" />
-            <p className="text-gray-500 font-medium">No backups yet</p>
-            <p className="text-gray-400 text-sm mt-1">Trigger a manual backup or set up a schedule</p>
-          </CardContent>
-        </Card>
+        <EmptyState title="No backups yet">
+          Start one by hand from this page, or add a schedule so they run on their own.
+        </EmptyState>
       )}
 
       {backups.length > 0 && (
         <Card>
-          <CardHeader><CardTitle>Backup History</CardTitle></CardHeader>
+          <CardHeader><CardTitle>Backup history</CardTitle></CardHeader>
           <div className="overflow-x-auto scroll-shadow-x">
             <table className="w-full text-sm">
-              <thead className="sticky top-0 bg-white shadow-[0_1px_0_0_#e5e7eb] z-10">
+              <thead className="sticky top-0 bg-surface-solid shadow-[0_1px_0_0_var(--color-gray-200)] z-10">
                 <tr className="border-b border-gray-100 bg-gray-50">
-                  <th className="text-left px-6 py-3 text-xs font-medium text-gray-500 uppercase tracking-wider">Backup</th>
-                  <th className="text-left px-6 py-3 text-xs font-medium text-gray-500 uppercase tracking-wider">Connection</th>
-                  <th className="text-left px-6 py-3 text-xs font-medium text-gray-500 uppercase tracking-wider">Size</th>
-                  <th className="text-left px-6 py-3 text-xs font-medium text-gray-500 uppercase tracking-wider">Status</th>
-                  <th className="text-left px-6 py-3 text-xs font-medium text-gray-500 uppercase tracking-wider">Date</th>
+                  <th className="text-left px-6 py-3 text-xs font-medium text-gray-500">Backup</th>
+                  <th className="text-left px-6 py-3 text-xs font-medium text-gray-500">Connection</th>
+                  <th className="text-left px-6 py-3 text-xs font-medium text-gray-500">Size</th>
+                  <th className="text-left px-6 py-3 text-xs font-medium text-gray-500">Status</th>
+                  <th className="text-left px-6 py-3 text-xs font-medium text-gray-500">Date</th>
                   <th className="px-4 py-3"></th>
                 </tr>
               </thead>
@@ -546,7 +544,7 @@ export default function BackupsPage() {
         </Card>
       )}
 
-      <Modal open={triggerModal} onClose={() => setTriggerModal(false)} title="New Backup">
+      <Modal open={triggerModal} onClose={() => setTriggerModal(false)} title="New backup">
         <div className="space-y-4">
           <Select
             label="Connection"
@@ -560,9 +558,9 @@ export default function BackupsPage() {
             }}
           />
           <div>
-            <label className="text-sm font-medium text-gray-700">Backup Format</label>
+            <label className="text-sm font-medium text-gray-700">Backup format</label>
             <select
-              className="mt-1 w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className="mt-1 w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500"
               value={backupFormat}
               onChange={(e) => setBackupFormat(e.target.value as BackupFormat)}
             >
@@ -578,19 +576,19 @@ export default function BackupsPage() {
           <Input label="Snapshot name (optional)" placeholder="e.g. before-migration" value={snapshotName} onChange={(e) => setSnapshotName(e.target.value)} />
           <div>
             <label className="text-sm font-medium text-gray-700">Notes (optional)</label>
-            <textarea rows={2} className="mt-1 w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+            <textarea rows={2} className="mt-1 w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500"
               placeholder="Any notes about this backup..." value={notes} onChange={(e) => setNotes(e.target.value)} />
           </div>
           <div className="flex gap-2 justify-end">
             <Button variant="outline" onClick={() => setTriggerModal(false)}>Cancel</Button>
             <Button onClick={() => triggerMutation.mutate()} loading={triggerMutation.isPending} disabled={!triggerConnId}>
-              <HardDrive className="h-4 w-4" />Start Backup
+              <HardDrive className="h-4 w-4" />Start backup
             </Button>
           </div>
         </div>
       </Modal>
 
-      <Modal open={restoreModal} onClose={closeRestore} title="Restore Backup">
+      <Modal open={restoreModal} onClose={closeRestore} title="Restore backup">
         <div className="space-y-4">
           {restoreJobId ? (
             <div className="space-y-3">
@@ -720,7 +718,7 @@ export default function BackupsPage() {
         open={deleteTarget !== null}
         onClose={() => setDeleteTarget(null)}
         onConfirm={() => { if (deleteTarget) { deleteMutation.mutate(deleteTarget); setDeleteTarget(null) } }}
-        title="Delete Backup"
+        title="Delete backup"
         description="This will permanently delete this backup file and cannot be undone."
         confirmLabel="Delete"
         variant="danger"
@@ -731,7 +729,7 @@ export default function BackupsPage() {
         open={purgeOpen}
         onClose={() => setPurgeOpen(false)}
         onConfirm={() => purgeMutation.mutate()}
-        title="Purge Old Backups"
+        title="Purge old backups"
         description="Deletes backups that exceed each connection's retention policy (from its schedule, or server defaults). This cannot be undone."
         confirmLabel="Purge"
         variant="danger"

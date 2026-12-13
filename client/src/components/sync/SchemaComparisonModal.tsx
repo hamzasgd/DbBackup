@@ -26,7 +26,7 @@ interface SchemaComparisonModalProps {
  * - List missing tables in target database
  * - List column mismatches with table, column, source type, target type
  * - List type mismatches
- * - "Create Missing Tables" button when missing tables exist
+ * - "Create missing tables" button when missing tables exist
  * - Empty state when schemas are compatible
  * - Loading state while fetching
  */
@@ -45,7 +45,7 @@ export function SchemaComparisonModal({ open, onClose, configId }: SchemaCompari
     mutationFn: () => syncApi.createMissingTables(configId),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['schema-comparison', configId] })
-      toast.success('Missing tables created successfully')
+      toast.success('Missing tables created')
     },
     onError: (error: unknown) => {
       toast.error(getApiErrorMessage(error, 'Failed to create missing tables'))
@@ -57,7 +57,7 @@ export function SchemaComparisonModal({ open, onClose, configId }: SchemaCompari
   }
 
   return (
-    <Modal open={open} onClose={onClose} title="Schema Comparison">
+    <Modal open={open} onClose={onClose} title="Schema comparison">
       <div className="space-y-6">
         {isLoading ? (
           <div className="space-y-3">
@@ -101,7 +101,7 @@ export function SchemaComparisonModal({ open, onClose, configId }: SchemaCompari
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
-                    <Table className="h-5 w-5 text-yellow-600" />
+                    <Table className="h-5 w-5 text-amber-600" />
                     <h4 className="text-sm font-semibold text-gray-900">
                       Missing Tables in Target ({comparison.missingTables.length})
                     </h4>
@@ -113,14 +113,14 @@ export function SchemaComparisonModal({ open, onClose, configId }: SchemaCompari
                     disabled={createTablesMutation.isPending}
                     aria-label="Create missing tables in target database"
                   >
-                    {createTablesMutation.isPending ? 'Creating...' : 'Create Missing Tables'}
+                    {createTablesMutation.isPending ? 'Creating...' : 'Create missing tables'}
                   </Button>
                 </div>
-                <Card className="border-yellow-200 bg-yellow-50">
+                <Card className="border-amber-200 bg-amber-50">
                   <CardContent className="p-4">
                     <div className="flex flex-wrap gap-2">
                       {comparison.missingTables.map((table) => (
-                        <Badge key={table} className="font-mono text-xs bg-yellow-100 text-yellow-700">
+                        <Badge key={table} className="font-mono text-xs bg-amber-100 text-amber-700">
                           {table}
                         </Badge>
                       ))}
@@ -134,41 +134,41 @@ export function SchemaComparisonModal({ open, onClose, configId }: SchemaCompari
             {comparison.columnMismatches.length > 0 && (
               <div className="space-y-3">
                 <div className="flex items-center gap-2">
-                  <AlertTriangle className="h-5 w-5 text-orange-600" />
+                  <AlertTriangle className="h-5 w-5 text-amber-600" />
                   <h4 className="text-sm font-semibold text-gray-900">
                     Column Mismatches ({comparison.columnMismatches.length})
                   </h4>
                 </div>
-                <Card className="border-orange-200 bg-orange-50">
+                <Card className="border-amber-200 bg-amber-50">
                   <CardContent className="p-0">
                     <div className="overflow-x-auto">
                       <table className="w-full text-sm">
-                        <thead className="bg-orange-100 border-b border-orange-200">
+                        <thead className="bg-amber-100 border-b border-amber-200">
                           <tr>
-                            <th className="px-4 py-2 text-left text-xs font-medium text-gray-700 uppercase">
+                            <th className="px-4 py-2 text-left text-xs font-medium text-gray-700">
                               Table
                             </th>
-                            <th className="px-4 py-2 text-left text-xs font-medium text-gray-700 uppercase">
+                            <th className="px-4 py-2 text-left text-xs font-medium text-gray-700">
                               Column
                             </th>
-                            <th className="px-4 py-2 text-left text-xs font-medium text-gray-700 uppercase">
+                            <th className="px-4 py-2 text-left text-xs font-medium text-gray-700">
                               Source Type
                             </th>
-                            <th className="px-4 py-2 text-left text-xs font-medium text-gray-700 uppercase">
+                            <th className="px-4 py-2 text-left text-xs font-medium text-gray-700">
                               Target Type
                             </th>
                           </tr>
                         </thead>
-                        <tbody className="divide-y divide-orange-200">
+                        <tbody className="divide-y divide-amber-200">
                           {comparison.columnMismatches.map((mismatch, index) => (
-                            <tr key={index} className="hover:bg-orange-100">
+                            <tr key={index} className="hover:bg-amber-100">
                               <td className="px-4 py-2 font-mono text-xs text-gray-900">
                                 {mismatch.table}
                               </td>
                               <td className="px-4 py-2 font-mono text-xs text-gray-900">
                                 {mismatch.column}
                               </td>
-                              <td className="px-4 py-2 font-mono text-xs text-blue-700">
+                              <td className="px-4 py-2 font-mono text-xs text-brand-700">
                                 {mismatch.sourceType}
                               </td>
                               <td className="px-4 py-2 font-mono text-xs text-green-700">
@@ -199,16 +199,16 @@ export function SchemaComparisonModal({ open, onClose, configId }: SchemaCompari
                       <table className="w-full text-sm">
                         <thead className="bg-red-100 border-b border-red-200">
                           <tr>
-                            <th className="px-4 py-2 text-left text-xs font-medium text-gray-700 uppercase">
+                            <th className="px-4 py-2 text-left text-xs font-medium text-gray-700">
                               Table
                             </th>
-                            <th className="px-4 py-2 text-left text-xs font-medium text-gray-700 uppercase">
+                            <th className="px-4 py-2 text-left text-xs font-medium text-gray-700">
                               Column
                             </th>
-                            <th className="px-4 py-2 text-left text-xs font-medium text-gray-700 uppercase">
+                            <th className="px-4 py-2 text-left text-xs font-medium text-gray-700">
                               Source Type
                             </th>
-                            <th className="px-4 py-2 text-left text-xs font-medium text-gray-700 uppercase">
+                            <th className="px-4 py-2 text-left text-xs font-medium text-gray-700">
                               Target Type
                             </th>
                           </tr>
@@ -222,7 +222,7 @@ export function SchemaComparisonModal({ open, onClose, configId }: SchemaCompari
                               <td className="px-4 py-2 font-mono text-xs text-gray-900">
                                 {mismatch.column}
                               </td>
-                              <td className="px-4 py-2 font-mono text-xs text-blue-700">
+                              <td className="px-4 py-2 font-mono text-xs text-brand-700">
                                 {mismatch.sourceType}
                               </td>
                               <td className="px-4 py-2 font-mono text-xs text-green-700">

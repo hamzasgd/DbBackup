@@ -12,28 +12,28 @@ import { formatDate } from '../../lib/utils'
 const PAGE_SIZE = 50
 
 const ACTION_GROUPS: Record<string, { label: string; color: string }> = {
-  LOGIN: { label: 'Login', color: 'bg-green-100 text-green-700' },
+  LOGIN: { label: 'Login', color: 'bg-gray-100 text-gray-700' },
   LOGIN_FAILED: { label: 'Login failed', color: 'bg-red-100 text-red-700' },
-  LOGOUT: { label: 'Logout', color: 'bg-gray-100 text-gray-600' },
-  REGISTER: { label: 'Register', color: 'bg-blue-100 text-blue-700' },
-  PASSWORD_CHANGE: { label: 'Password change', color: 'bg-orange-100 text-orange-700' },
-  CREATE: { label: 'Create', color: 'bg-blue-100 text-blue-700' },
-  UPDATE: { label: 'Update', color: 'bg-yellow-100 text-yellow-700' },
-  DELETE: { label: 'Delete', color: 'bg-red-100 text-red-700' },
-  TEST: { label: 'Test', color: 'bg-purple-100 text-purple-700' },
-  TRIGGER: { label: 'Trigger', color: 'bg-indigo-100 text-indigo-700' },
+  LOGOUT: { label: 'Logout', color: 'bg-gray-100 text-gray-700' },
+  REGISTER: { label: 'Register', color: 'bg-gray-100 text-gray-700' },
+  PASSWORD_CHANGE: { label: 'Password change', color: 'bg-amber-100 text-amber-700' },
+  CREATE: { label: 'Create', color: 'bg-gray-100 text-gray-700' },
+  UPDATE: { label: 'Update', color: 'bg-gray-100 text-gray-700' },
+  DELETE: { label: 'Delete', color: 'bg-amber-100 text-amber-800' },
+  TEST: { label: 'Test', color: 'bg-gray-100 text-gray-700' },
+  TRIGGER: { label: 'Trigger', color: 'bg-gray-100 text-gray-700' },
   BACKUP_COMPLETED: { label: 'Backup done', color: 'bg-green-100 text-green-700' },
   BACKUP_FAILED: { label: 'Backup failed', color: 'bg-red-100 text-red-700' },
-  RESTORE: { label: 'Restore', color: 'bg-cyan-100 text-cyan-700' },
+  RESTORE: { label: 'Restore', color: 'bg-gray-100 text-gray-700' },
   RESTORE_FAILED: { label: 'Restore failed', color: 'bg-red-100 text-red-700' },
-  VERIFY: { label: 'Verify', color: 'bg-teal-100 text-teal-700' },
-  DOWNLOAD: { label: 'Download', color: 'bg-gray-100 text-gray-600' },
-  RETENTION_SWEEP: { label: 'Retention', color: 'bg-amber-100 text-amber-700' },
-  MCP_CALL: { label: 'MCP tool call', color: 'bg-violet-100 text-violet-700' },
-  MCP_KEY_CREATE: { label: 'MCP key created', color: 'bg-violet-100 text-violet-700' },
-  MCP_DB_CALL: { label: 'AI query (DB access)', color: 'bg-violet-100 text-violet-700' },
-  MCP_KEY_REVOKE: { label: 'MCP key revoked', color: 'bg-red-100 text-red-700' },
-  MCP_KEY_ROTATE: { label: 'MCP key rotated', color: 'bg-blue-100 text-blue-700' },
+  VERIFY: { label: 'Verify', color: 'bg-gray-100 text-gray-700' },
+  DOWNLOAD: { label: 'Download', color: 'bg-gray-100 text-gray-700' },
+  RETENTION_SWEEP: { label: 'Retention', color: 'bg-gray-100 text-gray-700' },
+  MCP_CALL: { label: 'MCP tool call', color: 'bg-gray-100 text-gray-700' },
+  MCP_KEY_CREATE: { label: 'MCP key created', color: 'bg-gray-100 text-gray-700' },
+  MCP_DB_CALL: { label: 'AI query (DB access)', color: 'bg-gray-100 text-gray-700' },
+  MCP_KEY_REVOKE: { label: 'MCP key revoked', color: 'bg-amber-100 text-amber-800' },
+  MCP_KEY_ROTATE: { label: 'MCP key rotated', color: 'bg-gray-100 text-gray-700' },
   MCP_APPROVE: { label: 'MCP approved', color: 'bg-green-100 text-green-700' },
   MCP_DENY: { label: 'MCP denied', color: 'bg-red-100 text-red-700' },
   BACKUP_STALE: { label: 'Backup missed', color: 'bg-amber-100 text-amber-700' },
@@ -41,9 +41,9 @@ const ACTION_GROUPS: Record<string, { label: string; color: string }> = {
   DRILL_FAILED: { label: 'Drill failed', color: 'bg-red-100 text-red-700' },
   LOGIN_IP_LOCKOUT: { label: 'IP locked', color: 'bg-red-100 text-red-700' },
   LOGIN_BRUTE_FORCE_SUSPECT: { label: 'Brute force', color: 'bg-red-100 text-red-700' },
-  LOGIN_BLOCKED_LOCKDOWN: { label: 'Lockdown block', color: 'bg-orange-100 text-orange-700' },
+  LOGIN_BLOCKED_LOCKDOWN: { label: 'Lockdown block', color: 'bg-amber-100 text-amber-700' },
   MONITOR_LEVEL: { label: 'Monitor level', color: 'bg-amber-100 text-amber-700' },
-  MONITOR_UPDATE: { label: 'Monitor changed', color: 'bg-yellow-100 text-yellow-700' },
+  MONITOR_UPDATE: { label: 'Monitor changed', color: 'bg-gray-100 text-gray-700' },
 }
 
 const RESOURCE_LABELS: Record<string, string> = {
@@ -122,10 +122,10 @@ export default function AuditLogsPage() {
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-bold text-gray-900 flex items-center gap-2">
-            <History className="h-6 w-6 text-gray-400" />Activity Logs
+          <h1 className="text-xl font-semibold tracking-tight text-gray-900 flex items-center gap-2">
+            <History className="h-6 w-6 text-gray-400" />Activity logs
           </h1>
-          <p className="text-gray-500 mt-1">{total} total event{total !== 1 ? 's' : ''}</p>
+          <p className="mt-1 text-sm text-gray-500">{total} total event{total !== 1 ? 's' : ''}</p>
         </div>
         <Button variant="outline" size="sm" onClick={() => refetch()} disabled={isFetching}>
           <RefreshCw className={`h-4 w-4 ${isFetching ? 'animate-spin' : ''}`} />
@@ -167,7 +167,7 @@ export default function AuditLogsPage() {
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead>
-                  <tr className="text-left text-xs text-gray-400 uppercase border-b border-gray-100">
+                  <tr className="text-left text-xs text-gray-400 border-b border-gray-100">
                     <th className="px-6 py-3 font-medium">Time</th>
                     <th className="px-6 py-3 font-medium">Action</th>
                     <th className="px-6 py-3 font-medium">Resource</th>

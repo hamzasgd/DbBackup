@@ -3,7 +3,7 @@ import { Button } from '../../../components/ui/Button'
 import { Badge } from '../../../components/ui/Badge'
 import { MigrationStatusIcon, MigrationStatusBadge } from './MigrationStatusBadge'
 import { durationLabel, rowsLabel } from './MigrationLabels'
-import { dbTypeLabel, dbTypeBadgeColor, formatDate } from '../../../lib/utils'
+import { dbTypeLabel, ENGINE_TAG, formatDate } from '../../../lib/utils'
 import type { Migration } from '../../../services/migrations.service'
 
 interface MigrationHistoryTableProps {
@@ -25,12 +25,12 @@ export function MigrationHistoryTable({
     <table className="w-full text-sm">
       <thead>
         <tr className="border-b border-gray-100 bg-gray-50">
-          <th className="text-left px-6 py-3 text-xs font-medium text-gray-500 uppercase tracking-wider">Route</th>
-          <th className="text-left px-6 py-3 text-xs font-medium text-gray-500 uppercase tracking-wider">Status</th>
-          <th className="text-left px-6 py-3 text-xs font-medium text-gray-500 uppercase tracking-wider">Tables</th>
-          <th className="text-left px-6 py-3 text-xs font-medium text-gray-500 uppercase tracking-wider">Rows</th>
-          <th className="text-left px-6 py-3 text-xs font-medium text-gray-500 uppercase tracking-wider">Duration</th>
-          <th className="text-left px-6 py-3 text-xs font-medium text-gray-500 uppercase tracking-wider">Date</th>
+          <th className="text-left px-6 py-3 text-xs font-medium text-gray-500">Route</th>
+          <th className="text-left px-6 py-3 text-xs font-medium text-gray-500">Status</th>
+          <th className="text-left px-6 py-3 text-xs font-medium text-gray-500">Tables</th>
+          <th className="text-left px-6 py-3 text-xs font-medium text-gray-500">Rows</th>
+          <th className="text-left px-6 py-3 text-xs font-medium text-gray-500">Duration</th>
+          <th className="text-left px-6 py-3 text-xs font-medium text-gray-500">Date</th>
           <th className="px-4 py-3"></th>
         </tr>
       </thead>
@@ -40,12 +40,12 @@ export function MigrationHistoryTable({
             <td className="px-6 py-3">
               <div className="flex items-center gap-2 flex-wrap">
                 <div className="flex items-center gap-1">
-                  <Badge className={dbTypeBadgeColor(m.sourceConnection?.type ?? '')}>{dbTypeLabel(m.sourceConnection?.type ?? '')}</Badge>
+                  <Badge className={ENGINE_TAG}>{dbTypeLabel(m.sourceConnection?.type ?? '')}</Badge>
                   <span className="text-gray-700 font-medium">{m.sourceConnection?.name}</span>
                 </div>
                 <MoveRight className="h-3.5 w-3.5 text-gray-400 shrink-0" />
                 <div className="flex items-center gap-1">
-                  <Badge className={dbTypeBadgeColor(m.targetConnection?.type ?? '')}>{dbTypeLabel(m.targetConnection?.type ?? '')}</Badge>
+                  <Badge className={ENGINE_TAG}>{dbTypeLabel(m.targetConnection?.type ?? '')}</Badge>
                   <span className="text-gray-700 font-medium">{m.targetConnection?.name}</span>
                 </div>
               </div>
@@ -73,7 +73,7 @@ export function MigrationHistoryTable({
                   <Button
                     size="sm"
                     variant="ghost"
-                    className="text-blue-600 hover:bg-blue-50"
+                    className="text-brand-600 hover:bg-brand-50"
                     onClick={() => onVerify(m.id)}
                     loading={verifyLoading}
                   >
@@ -84,7 +84,7 @@ export function MigrationHistoryTable({
                   <Button
                     size="sm"
                     variant="ghost"
-                    className="text-indigo-600 hover:bg-indigo-50"
+                    className="text-gray-500 hover:bg-gray-100"
                     onClick={() => onTableVerify(m)}
                   >
                     Table Verify

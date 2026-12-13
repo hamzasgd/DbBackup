@@ -89,7 +89,7 @@ function SchemaSection({ schema, compare }: { schema: SchemaReport; compare: boo
           : <>{schema.changes.length - failed.length} added to the target{failed.length > 0 && <span className="text-red-600">, {failed.length} failed</span>}</>)}
         {schema.changes.length > 0 && schema.notes.length > 0 && ' · '}
         {schema.notes.length > 0 && <>{schema.notes.length} other difference{schema.notes.length === 1 ? '' : 's'}, not changed (never removed or altered automatically)</>}
-        <button className="ml-2 text-blue-600 hover:underline" onClick={() => setOpen((v) => !v)}>{open ? 'Hide' : 'Show'}</button>
+        <button className="ml-2 text-brand-600 hover:underline" onClick={() => setOpen((v) => !v)}>{open ? 'Hide' : 'Show'}</button>
       </p>
       {open && (
         <div className="space-y-2">
@@ -102,7 +102,7 @@ function SchemaSection({ schema, compare }: { schema: SchemaReport; compare: boo
                   </span>{' '}
                   {CHANGE_LABEL[c.kind]} <span className="font-mono">{c.kind === 'CREATE_TABLE' ? c.table : `${c.table}.${c.name}`}</span>
                   {c.error && <span className="text-red-600"> — {c.error}</span>}
-                  <pre className="mt-0.5 whitespace-pre-wrap break-all font-mono text-[11px] text-gray-500 bg-gray-50 rounded px-1.5 py-1 max-h-32 overflow-auto">{c.sql}</pre>
+                  <pre className="mt-0.5 whitespace-pre-wrap break-all font-mono text-xs text-gray-500 bg-gray-50 rounded px-1.5 py-1 max-h-32 overflow-auto">{c.sql}</pre>
                 </li>
               ))}
             </ul>
@@ -116,7 +116,7 @@ function SchemaSection({ schema, compare }: { schema: SchemaReport; compare: boo
                     <span className="text-gray-700">{NOTE_LABEL[n.kind] ?? n.kind}</span>{' '}
                     <span className="font-mono">{n.kind === 'TABLE_ONLY_ON_TARGET' ? n.table : `${n.table}.${n.name}`}</span>
                     {(n.source || n.target) && <span className="text-gray-500"> — source: {n.source ?? 'none'}; target: {n.target ?? 'none'}</span>}
-                    {n.suggestedSql && <pre className="mt-0.5 whitespace-pre-wrap break-all font-mono text-[11px] text-gray-500 bg-gray-50 rounded px-1.5 py-1">{n.suggestedSql}</pre>}
+                    {n.suggestedSql && <pre className="mt-0.5 whitespace-pre-wrap break-all font-mono text-xs text-gray-500 bg-gray-50 rounded px-1.5 py-1">{n.suggestedSql}</pre>}
                   </li>
                 ))}
               </ul>
@@ -173,7 +173,7 @@ function RunRow({ run, serverTime, onSyncThese, onStop, targetProtected, open, o
         onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onToggle() } }}
         className="flex flex-wrap sm:flex-nowrap items-center gap-x-3 gap-y-1 px-4 sm:px-6 py-3 cursor-pointer hover:bg-gray-50 select-none"
       >
-        <span className={`text-[11px] font-semibold uppercase tracking-wide rounded px-1.5 py-0.5 shrink-0 ${compare ? 'bg-blue-50 text-blue-700' : 'bg-red-50 text-red-700'}`}>
+        <span className={`text-xs font-semibold rounded px-1.5 py-0.5 shrink-0 ${compare ? 'bg-brand-50 text-brand-700' : 'bg-red-50 text-red-700'}`}>
           {compare ? 'Compare' : 'Sync'}
         </span>
         <div className="min-w-[12rem] sm:min-w-0 flex-1">
@@ -226,11 +226,11 @@ function RunRow({ run, serverTime, onSyncThese, onStop, targetProtected, open, o
             </div>
             <div className="h-1.5 bg-gray-200 rounded-full overflow-hidden">
               {pct !== null
-                ? <div className="h-full bg-blue-500 rounded-full transition-all duration-500" style={{ width: `${pct}%` }} />
-                : <div className="h-full w-full bg-blue-400 rounded-full animate-pulse" />}
+                ? <div className="h-full bg-brand-500 rounded-full transition-all duration-500" style={{ width: `${pct}%` }} />
+                : <div className="h-full w-full bg-brand-400 rounded-full animate-pulse" />}
             </div>
             {silentMs > HEARTBEAT_LOST_MS && (
-              <p className="flex items-start gap-1 text-[11px] text-red-600">
+              <p className="flex items-start gap-1 text-xs text-red-600">
                 <AlertTriangle className="h-3 w-3 mt-px shrink-0" />
                 No update for {formatDuration(silentMs)}. The app probably stopped or restarted; this run will be marked failed.
               </p>
@@ -288,7 +288,7 @@ function RunRow({ run, serverTime, onSyncThese, onStop, targetProtected, open, o
                     {r.examples && r.examples.length > 0 && (
                       <tr>
                         <td colSpan={8} className="pb-2 pt-0">
-                          <details className="text-[11px] text-gray-600">
+                          <details className="text-xs text-gray-600">
                             <summary className="cursor-pointer text-gray-500 hover:text-gray-800">Show {r.examples.length} example row{r.examples.length === 1 ? '' : 's'}</summary>
                             <ul className="mt-1 space-y-1 pl-3">
                               {r.examples.map((x) => (
@@ -320,14 +320,14 @@ function RunRow({ run, serverTime, onSyncThese, onStop, targetProtected, open, o
               </table>
             </div>
             {compare && changes > 0 && (
-              <p className="text-[11px] text-gray-500 mt-1.5">
+              <p className="text-xs text-gray-500 mt-1.5">
                 <b className="font-medium">Missing</b>: in the source, not yet on the target (syncing adds them) ·{' '}
                 <b className="font-medium">Changed</b>: different values (syncing replaces them with the source's) ·{' '}
                 <b className="font-medium">Only on target</b>: the source no longer has them, usually deleted there since the copy (<b className="font-medium">syncing deletes them</b>)
               </p>
             )}
             {results.length !== notSame.length && (
-              <button className="text-[11px] text-gray-500 hover:text-gray-800 mt-1" onClick={() => setShowAll((v) => !v)}>
+              <button className="text-xs text-gray-500 hover:text-gray-800 mt-1" onClick={() => setShowAll((v) => !v)}>
                 {showAll ? 'Show only tables with differences' : `Show all ${results.length} tables`}
               </button>
             )}
@@ -445,8 +445,8 @@ export default function DataSyncPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold text-gray-900">Compare &amp; Sync</h1>
-        <p className="text-gray-500 mt-1">
+        <h1 className="text-xl font-semibold tracking-tight text-gray-900">Compare &amp; Sync</h1>
+        <p className="mt-1 text-sm text-gray-500">
           Copy only what changed from one database to another with the same tables. Works with any provider: it only
           needs to read the source and write the target.
         </p>
@@ -506,7 +506,7 @@ export default function DataSyncPage() {
             <Button variant="primary" disabled={!ready || !!target?.writeProtected || !!liveOnTarget}
               title={liveOnTarget ? 'Live sync into this target is already on' : target?.writeProtected ? 'The target is write-protected' : 'Apply every change on the source to the target as it happens'}
               onClick={() => openLiveConfirm(source, target)}>
-              <Radio className="h-4 w-4" />Start Live sync…
+              <Radio className="h-4 w-4" />Start live sync…
             </Button>
           </div>
         </CardContent>
@@ -565,7 +565,7 @@ export default function DataSyncPage() {
         </div>
       )}
 
-      <Modal open={liveConfirm !== null} onClose={() => setLiveConfirm(null)} title="Start Live sync">
+      <Modal open={liveConfirm !== null} onClose={() => setLiveConfirm(null)} title="Start live sync">
         {liveConfirm && (
           <div className="space-y-4 text-sm">
             <p className="text-gray-700">
@@ -604,7 +604,7 @@ export default function DataSyncPage() {
                 loading={startLive.isPending}
                 onClick={() => startLive.mutate({ source: liveConfirm.source, target: liveConfirm.target, confirmTarget: liveConfirmText })}
               >
-                <Radio className="h-4 w-4" />Start Live sync
+                <Radio className="h-4 w-4" />Start live sync
               </Button>
             </div>
           </div>

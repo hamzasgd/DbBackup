@@ -6,9 +6,10 @@ interface CardProps {
   children: ReactNode
 }
 
+/** A panel. What it is made of (clay, glass, outlined block) comes from the theme: see .card in theme/themes.css */
 export function Card({ className, children }: CardProps) {
   return (
-    <div className={cn('bg-white rounded-xl border border-gray-200 shadow-sm', className)}>
+    <div className={cn('card', className)}>
       {children}
     </div>
   )
@@ -16,14 +17,14 @@ export function Card({ className, children }: CardProps) {
 
 export function CardHeader({ className, children }: CardProps) {
   return (
-    <div className={cn('px-6 py-4 border-b border-gray-100 flex items-center justify-between', className)}>
+    <div className={cn('px-6 py-3 border-b border-gray-200 flex items-center justify-between gap-3', className)}>
       {children}
     </div>
   )
 }
 
 export function CardTitle({ className, children }: CardProps) {
-  return <h3 className={cn('text-base font-semibold text-gray-900', className)}>{children}</h3>
+  return <h3 className={cn('text-sm font-semibold text-gray-900', className)}>{children}</h3>
 }
 
 export function CardContent({ className, children }: CardProps) {

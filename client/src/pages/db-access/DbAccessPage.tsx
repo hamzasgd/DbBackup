@@ -244,7 +244,7 @@ function AccessForm({ status, existing, onClose, onCreated }: {
           <p className="text-sm font-medium text-gray-700 mb-2">What they can do</p>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             {(Object.keys(PRESET_LABELS) as Preset[]).map((p) => (
-              <label key={p} className={`flex gap-2 rounded-lg border px-3 py-2 cursor-pointer ${f.preset === p ? 'border-blue-500 bg-blue-50' : 'border-gray-200 hover:bg-gray-50'}`}>
+              <label key={p} className={`flex gap-2 rounded-lg border px-3 py-2 cursor-pointer ${f.preset === p ? 'border-brand-500 bg-brand-50' : 'border-gray-200 hover:bg-gray-50'}`}>
                 <input type="radio" className="mt-1" checked={f.preset === p}
                   onChange={() => set({ preset: p, privileges: p === 'custom' ? privileges : status.presets[p] })} />
                 <span>
@@ -347,7 +347,7 @@ function Sessions({ access }: { access: DbAccess }) {
             onKeyDown={(e) => { if (e.key === 'Enter') toggle(s.id) }}>
             {open === s.id ? <ChevronDown className="h-4 w-4 text-gray-400" /> : <ChevronRight className="h-4 w-4 text-gray-400" />}
             <span className="text-gray-900">{formatDate(s.startedAt)}</span>
-            {s.source === 'MCP' && <span className="text-[11px] font-medium rounded px-1.5 py-0.5 bg-violet-50 text-violet-700 shrink-0">AI (MCP)</span>}
+            {s.source === 'MCP' && <span className="text-xs font-medium rounded px-1.5 py-0.5 bg-gray-100 text-gray-700 shrink-0">AI (MCP)</span>}
             <span className="text-gray-500 truncate">{s.clientProgram ?? 'client'} · {s.clientIp}</span>
             <span className="ml-auto text-gray-500 shrink-0">{s.queries} quer{s.queries === 1 ? 'y' : 'ies'}{s.endedAt ? ` · ${formatBytes(s.bytesOut)} sent` : ''}</span>
             {s.endedAt
@@ -420,9 +420,9 @@ function AiAccess({ a }: { a: DbAccess }) {
   return (
     <div className="rounded-lg border border-gray-200 p-3 space-y-3">
       <div className="flex flex-wrap items-center gap-2">
-        <Bot className="h-4 w-4 text-violet-600" />
+        <Bot className="h-4 w-4 text-gray-500" />
         <p className="text-sm font-medium text-gray-700">AI access (MCP)</p>
-        <span className={`text-[11px] font-medium rounded px-1.5 py-0.5 ${a.mcpEnabled ? 'bg-violet-50 text-violet-700' : 'bg-gray-100 text-gray-600'}`}>
+        <span className={`text-xs font-medium rounded px-1.5 py-0.5 ${a.mcpEnabled ? 'bg-gray-100 text-gray-700' : 'bg-gray-100 text-gray-600'}`}>
           {a.mcpEnabled ? 'On' : 'Off'}
         </span>
         <div className="ml-auto flex gap-2">
@@ -538,9 +538,9 @@ function AccessRow({ a, status, onEdit, onSettings }: { a: DbAccess; status?: Ga
           <div className="flex flex-wrap items-center gap-2 text-sm">
             <span className="font-medium text-gray-900">{a.name}</span>
             <code className="text-xs text-gray-500">{a.username}</code>
-            <span className={`text-[11px] font-medium rounded px-1.5 py-0.5 ${state.cls}`}>{state.label}</span>
-            {a.activeSessions > 0 && <span className="text-[11px] font-medium rounded px-1.5 py-0.5 bg-blue-50 text-blue-700">{a.activeSessions} connected</span>}
-            {a.mcpEnabled && <span className="text-[11px] font-medium rounded px-1.5 py-0.5 bg-violet-50 text-violet-700">{a.mcpOnly ? 'AI only' : 'AI'}</span>}
+            <span className={`text-xs font-medium rounded px-1.5 py-0.5 ${state.cls}`}>{state.label}</span>
+            {a.activeSessions > 0 && <span className="text-xs font-medium rounded px-1.5 py-0.5 bg-brand-50 text-brand-700">{a.activeSessions} connected</span>}
+            {a.mcpEnabled && <span className="text-xs font-medium rounded px-1.5 py-0.5 bg-gray-100 text-gray-700">{a.mcpOnly ? 'AI only' : 'AI'}</span>}
           </div>
           <p className="text-xs text-gray-500 mt-0.5 truncate">
             {a.connectionName} · {a.database} · {rightsSummary(a, status)}
@@ -641,8 +641,8 @@ export default function DbAccessPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-gray-900">Database access</h1>
-          <p className="text-gray-500 mt-1 max-w-3xl">
+          <h1 className="text-xl font-semibold tracking-tight text-gray-900">Database access</h1>
+          <p className="mt-1 text-sm text-gray-500 max-w-3xl">
             Give people their own login to a MySQL or MariaDB database. They connect DBeaver, DbGate or <code>mysql</code> to
             DbBackup, which logs in for them with only the rights you choose and records every query. No SSH and no database
             password for them; turn it off or remove it at any time.
