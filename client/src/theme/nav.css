@@ -161,10 +161,10 @@ html[data-theme="blocks"] .nav-drawer { background: #f3ecdc; border-right: 3px s
 @keyframes disky-glance { 0%, 100% { transform: translateX(0); } 18%, 42% { transform: translateX(-0.5em); } 58%, 82% { transform: translateX(0.5em); } }
 .disky.disky-act-wipe .disky-arm.l { transform-origin: 50% 10%; animation: disky-wipe 1.6s ease-in-out 1; }
 @keyframes disky-wipe { 0%, 100% { transform: rotate(18deg); } 20%, 52% { transform: rotate(168deg); } 36%, 68% { transform: rotate(146deg); } }
-.disky.disky-act-think .disky-arm { animation: none; }
+.disky.disky-act-think .disky-arm.l, .disky.disky-act-think .disky-arm.r { animation: none; }
 .disky-act-think .disky-eye { animation: disky-think 2.4s ease-in-out 1; }
 @keyframes disky-think { 0%, 100% { transform: none; } 18%, 82% { transform: translate(0.25em, -0.45em); } }
-.disky-act-mumble .disky-mouth { animation: disky-mumble 1.6s ease-in-out 1; }
+.disky.disky-act-mumble .disky-mouth { animation: disky-mumble 1.6s ease-in-out 1; }
 @keyframes disky-mumble { 0%, 100% { transform: scale(1); } 25%, 75% { transform: scale(1.4, 0.55); } 50% { transform: scale(0.8, 1.2); } }
 .disky.disky-act-pump .disky-arm.l { animation: disky-pump-l 0.2s ease-in-out 6 alternate; }
 .disky.disky-act-pump .disky-arm.r { animation: disky-pump-r 0.2s ease-in-out 6 alternate; }
@@ -229,6 +229,26 @@ html[data-theme="blocks"] .nav-drawer { background: #f3ecdc; border-right: 3px s
 @keyframes disky-tap-r { 0%, 100% { transform: rotate(-22deg); } 50% { transform: rotate(-62deg); } }
 .disky-working .disky-mouth { top: 8.3em; width: 1.2em; height: 0.6em; margin-left: -0.6em; }
 
+/* restoring: a backup is going back in. Everything runs the other way: the slot scans backwards, the light is blue, rewind arrows tick to the left. */
+.disky-restoring { animation: disky-work 1.3s ease-in-out infinite; }
+.disky-restoring .disky-slot { overflow: hidden; }
+.disky-restoring .disky-slot::after { content: ""; position: absolute; inset: 0; width: 40%; border-radius: inherit; background: rgba(255, 255, 255, 0.85); animation: disky-unscan 1.3s linear infinite; }
+@keyframes disky-unscan { from { transform: translateX(260%); } to { transform: translateX(-110%); } }
+.disky-restoring .disky-led { background: #6db8ff; box-shadow: 0 0 0.7em #6db8ff; animation-duration: 0.8s; }
+.disky-restoring .disky-arm { transform-origin: 50% 10%; }
+.disky-restoring .disky-arm.l { animation: disky-pull-l 1.3s ease-in-out infinite; }
+.disky-restoring .disky-arm.r { animation: disky-pull-r 1.3s ease-in-out infinite; }
+@keyframes disky-pull-l { 0%, 100% { transform: rotate(75deg); } 50% { transform: rotate(40deg); } }
+@keyframes disky-pull-r { 0%, 100% { transform: rotate(-75deg); } 50% { transform: rotate(-40deg); } }
+.disky-restoring .disky-mouth { top: 8.3em; width: 1.5em; height: 0.5em; margin-left: -0.75em; border-radius: 0.3em 0.3em 0.9em 0.9em; }
+/* to the left of the head: on the overview the greeting sits above Disky and the speech bubble to its right */
+.disky-rewind { position: absolute; left: -3em; top: 1.3em; display: flex; gap: 0.15em; }
+.disky-rewind i { width: 1.5em; height: 1.7em; background: #4aa8f0; clip-path: polygon(100% 0, 100% 100%, 0 50%); animation: disky-rewind 1.3s ease-in-out infinite; }
+.disky-rewind i:first-child { animation-delay: 0.18s; }
+@keyframes disky-rewind { 0%, 100% { transform: translateX(0.5em); opacity: 0.25; } 45% { transform: translateX(-0.3em); opacity: 1; } }
+.disky.disky-act-unspin { animation: disky-untwirl 1s cubic-bezier(0.4, 0, 0.3, 1) 1; }
+@keyframes disky-untwirl { 0% { transform: rotate(0); } 50% { transform: translateY(-0.8em) rotate(-180deg); } 100% { transform: rotate(-360deg); } }
+
 /* sleeping: nothing to do and it is night. Shut eyes, slow breathing, a few z's. */
 .disky-sleeping { animation: disky-breathe 4s ease-in-out infinite; }
 @keyframes disky-breathe { 50% { transform: scale(1.03, 0.97) translateY(0.2em); } }
@@ -283,3 +303,28 @@ html[data-theme="blocks"] .nav-drawer { background: #f3ecdc; border-right: 3px s
 .disky-confetti i:nth-child(8) { --x: 8.2em; --y: -3em; --r: 210deg; --c: #8f72f5; --d: -0.1s; }
 .disky-confetti i:nth-child(9) { --x: -9em; --y: 0.6em; --r: 300deg; --c: #42cfae; --d: -1.25s; }
 .disky-confetti i:nth-child(10) { --x: 9em; --y: 0.8em; --r: -300deg; --c: #5fb4ff; --d: -0.8s; }
+
+/* ── Alerts bubble: Disky (or a bell) in the corner, with a short list above it ── */
+.alerts { position: fixed; right: 18px; bottom: 18px; z-index: 30; display: flex; flex-direction: column; align-items: flex-end; gap: 12px; pointer-events: none; }
+.alerts > * { pointer-events: auto; }
+.alerts-btn { position: relative; display: grid; place-items: center; width: 48px; height: 48px; border-radius: 999px; background: var(--color-surface-solid); border: 1px solid var(--color-gray-200); color: var(--color-gray-700); box-shadow: 0 8px 24px rgba(20, 20, 40, 0.18); transition: transform 0.2s cubic-bezier(0.3, 1.8, 0.5, 1); }
+.alerts-btn:hover { transform: translateY(-3px); }
+.alerts-btn.is-alarmed { color: #c62f3a; }
+.alerts-btn.is-worried { color: #b7791f; }
+.alerts-btn.is-disky { width: auto; height: auto; padding: 4px 6px 0; border: 0; border-radius: 22px; background: none; box-shadow: none; }
+.alerts-btn.is-disky:hover { transform: translateY(-4px) rotate(-4deg); }
+.alerts-count { position: absolute; right: -5px; top: -5px; display: grid; place-items: center; min-width: 21px; height: 21px; padding: 0 5px; border-radius: 999px; background: #e5484d; border: 2px solid var(--color-surface-solid); color: #fff; font-size: 11px; font-weight: 800; line-height: 1; animation: alerts-pop 0.45s cubic-bezier(0.3, 1.8, 0.5, 1); }
+.alerts-btn.is-disky .alerts-count { right: -2px; top: -2px; }
+@keyframes alerts-pop { from { transform: scale(0); } }
+.alerts-panel { display: flex; flex-direction: column; width: min(380px, calc(100vw - 36px)); max-height: min(68vh, 560px); overflow: hidden; background: var(--color-surface-solid); transform-origin: 100% 100%; animation: alerts-in 0.2s cubic-bezier(0.3, 1.4, 0.5, 1); }
+@keyframes alerts-in { from { opacity: 0; transform: translateY(10px) scale(0.94); } }
+.alerts-list { flex: 1; min-height: 0; overflow-y: auto; padding: 6px; }
+.alerts-row { display: flex; align-items: flex-start; gap: 12px; width: 100%; padding: 9px 12px; border-radius: 12px; text-align: left; }
+.alerts-row:hover { background: var(--color-gray-50); }
+.alerts-clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.alerts-new { flex: none; width: 8px; height: 8px; margin-top: 7px; border-radius: 999px; background: var(--color-brand-500); }
+html[data-theme="obsidian"] .alerts-panel { background: rgba(18, 20, 27, 0.96); }
+html[data-theme="obsidian"] .alerts-btn { background: rgba(30, 32, 40, 0.85); border-color: rgba(255, 255, 255, 0.16); box-shadow: 0 14px 36px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.18); }
+html[data-theme="blocks"] .alerts-btn { border: 2.5px solid #14110f; box-shadow: 4px 4px 0 #14110f; }
+html[data-theme="blocks"] .alerts-btn:hover { transform: translate(-2px, -2px); }
+@media (prefers-reduced-motion: reduce) { .alerts-count, .alerts-panel { animation: none; } .alerts-btn { transition: none; } }

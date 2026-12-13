@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { connectionsApi, type Connection } from '../../services/connections.service'
-import { backupsApi, type Backup } from '../../services/backups.service'
+import { backupsApi, restoreApi, type Backup } from '../../services/backups.service'
 import { schedulesApi } from '../../services/schedules.service'
 import { storageApi } from '../../services/settings.service'
 import { auditApi } from '../../services/audit.service'
@@ -126,6 +126,15 @@ export function useOverview() {
       return list.some((b) => b.status === 'RUNNING' || b.status === 'PENDING') ? 5000 : 30000
     },
   })
+  // Recent restores. Polled gently so the overview notices one that starts, and quickly while one runs.
+  const { data: restoresData } = useQuery({
+    queryKey: ['restores', 'dash'],
+    queryFn: () => restoreApi.list(10),
+    refetchInterval: (q) => {
+      const list = q.state.data?.data.data.restores ?? []
+      return list.some((r) => r.status === 'RUNNING' || r.status === 'PENDING') ? 5000 : 30000
+    },
+  })
   const { data: schedulesData } = useQuery({ queryKey: ['schedules'], queryFn: () => schedulesApi.getAll() })
   const { data: usageData } = useQuery({ queryKey: ['storage-usage'], queryFn: () => storageApi.usage() })
   const { data: auditData, isLoading: auditLoading } = useQuery({ queryKey: ['audit-logs', 'dash'], queryFn: () => auditApi.getAll({ limit: 8 }) })
@@ -135,6 +144,7 @@ export function useOverview() {
   const backups = backupsData?.data.data.backups ?? []
   const totalBackups = backupsData?.data.data.total ?? backups.length
   const schedules = schedulesData?.data.data ?? []
+  const restores = restoresData?.data.data.restores ?? []
   const usage = usageData?.data.data
   const events = auditData?.data.data.logs ?? []
   const monitorCounts = monitorsData?.data.data.counts
@@ -296,6 +306,9 @@ export function useOverview() {
     open: !lastFail && truncated,
     brokenAt: lastFail?.createdAt ?? null,
   }
+  /* restores in flight, and one that has only just finished */
+  const restoring = restores.filter((r) => r.status === 'RUNNING' || r.status === 'PENDING')
+  const justRestored = restores.find((r) => r.status === 'COMPLETED' && r.completedAt && now - new Date(r.completedAt).getTime() < 2 * MIN) ?? null
   // A good backup that landed in the last couple of minutes: worth a small cheer
   const justFinished = lastOkOverall && now - new Date(lastOkOverall.completedAt ?? lastOkOverall.createdAt).getTime() < 2 * MIN
     ? lastOkOverall
@@ -311,7 +324,7 @@ export function useOverview() {
     daily, peakDay,
     activeSchedules, nextSchedule, nextProgress,
     coverage, safeCount, watched, downCount, lastOkOverall,
-    streak, justFinished,
+    streak, justFinished, restoring, justRestored,
     stores, fullestStore, threshold,
     monitorCounts, monitorTotal, monitorProblems,
     issues, worst,

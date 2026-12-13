@@ -193,6 +193,7 @@
 .pf-mood.is-working { background: #fff4cf; color: #7a5200; }
 .pf-mood.is-dizzy, .pf-mood.is-alarmed { background: #ffe0e8; color: #b5245a; }
 .pf-mood.is-cheering { background: #d9fbef; color: #0d6f52; }
+.pf-mood.is-restoring { background: #dff0ff; color: #1c5fa8; }
 .pf-mood.is-sleeping { background: #ece6ff; color: #5b45b8; }
 .pf-say { position: relative; padding: 28px 32px 34px; }
 .pf-say::before { content: ""; position: absolute; left: -16px; top: 50%; width: 34px; height: 34px; margin-top: -17px; border-radius: 8px; background: #fff; transform: rotate(45deg); }
@@ -244,6 +245,31 @@
 .pf-sparkle i:nth-child(2) { left: 26px; top: 62px; width: 10px; height: 10px; animation-delay: 0.45s; }
 .pf-sparkle i:nth-child(3) { right: 24px; top: 100px; width: 12px; height: 12px; animation-delay: 0.9s; }
 @keyframes pf-twinkle { 0%, 100% { transform: scale(0.2) rotate(0); opacity: 0; } 50% { transform: scale(1) rotate(45deg); opacity: 1; } }
+/* the jar as an object: a lid, measuring marks, and a small face that says how it feels */
+.pf-lid { position: relative; z-index: 1; display: block; width: 84px; height: 18px; margin: 0 auto -6px; border-radius: 9px 9px 5px 5px; background: linear-gradient(180deg, #b9a2ff, #8f72f5); box-shadow: inset 0 -5px 0 rgba(50, 20, 130, 0.22), inset 0 3px 0 rgba(255, 255, 255, 0.45), 0 4px 6px rgba(120, 90, 160, 0.2); transition: transform 0.3s cubic-bezier(0.3, 1.8, 0.5, 1); }
+.pf-jar.is-warn .pf-lid, .pf-jar.is-low .pf-lid { background: linear-gradient(180deg, #ffe08a, #ffc23d); box-shadow: inset 0 -5px 0 rgba(140, 80, 0, 0.22), inset 0 3px 0 rgba(255, 255, 255, 0.5), 0 4px 6px rgba(120, 90, 160, 0.2); }
+.pf-jar.is-bad .pf-lid { background: linear-gradient(180deg, #ffa6bd, #f0608c); box-shadow: inset 0 -5px 0 rgba(150, 20, 70, 0.22), inset 0 3px 0 rgba(255, 255, 255, 0.45), 0 4px 6px rgba(120, 90, 160, 0.2); }
+/* the lid pops up when a jar is picked up, and sits askew while one is being filled */
+.pf-jar:hover .pf-lid { transform: translateY(-7px) rotate(-7deg); }
+.pf-jar.is-pouring .pf-lid { transform: translate(34px, -10px) rotate(24deg); }
+.pf-glass::after { content: ""; position: absolute; right: 9px; top: 20px; bottom: 22px; z-index: 3; width: 9px; background: repeating-linear-gradient(180deg, rgba(110, 120, 180, 0.42) 0 2px, transparent 2px 21px); }
+.pf-liq { box-shadow: inset 0 -16px 20px rgba(60, 30, 100, 0.1); }
+.pf-face { position: absolute; left: 50%; top: 56%; z-index: 3; width: 46px; height: 30px; margin-left: -23px; }
+.pf-face i { position: absolute; top: 2px; width: 9px; height: 11px; border-radius: 50%; background: #2b2340; animation: disky-blink 5s infinite; }
+.pf-face i:nth-child(1) { left: 6px; }
+.pf-face i:nth-child(2) { right: 6px; animation-delay: 0.12s; }
+.pf-face b { position: absolute; left: 50%; top: 17px; width: 16px; height: 8px; margin-left: -8px; border-radius: 0 0 16px 16px; background: #2b2340; }
+.pf-face.is-meh i { height: 5px; top: 6px; border-radius: 3px; animation: none; }
+.pf-face.is-meh b { top: 20px; height: 3px; border-radius: 2px; }
+.pf-face.is-sad i { animation: none; }
+.pf-face.is-sad b { top: 19px; height: 7px; border-radius: 16px 16px 0 0; }
+.pf-face.is-wow i { height: 13px; top: 0; }
+.pf-face.is-wow b { top: 16px; width: 11px; height: 11px; margin-left: -5.5px; border-radius: 50%; }
+.pf-jar:hover .pf-face { animation: pf-peek 0.6s ease-in-out; }
+@keyframes pf-peek { 40% { transform: translateY(-5px); } }
+/* never backed up: a cobweb in the corner of an empty jar */
+.pf-web { position: absolute; left: 0; top: 0; z-index: 2; width: 58px; height: 58px; border-radius: 22px 0 100% 0; background: repeating-radial-gradient(circle at 0 0, transparent 0 10px, rgba(110, 120, 170, 0.45) 10px 11px), repeating-conic-gradient(from 90deg at 0 0, rgba(110, 120, 170, 0.45) 0 1.5deg, transparent 1.5deg 22.5deg); opacity: 0.9; }
+.pf-jar.is-low em { background: #fff1c9; color: #8a5a00; }
 .pf-jar b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 800; letter-spacing: -0.01em; }
 .pf-jar span { display: block; font-size: 13px; color: #7c6e92; }
 .pf-jar em { display: inline-block; margin-top: 9px; padding: 5px 12px; border-radius: 999px; background: #d9fbef; color: #0d6f52; font-style: normal; font-size: 12px; font-weight: 800; }

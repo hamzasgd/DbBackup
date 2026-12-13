@@ -4,6 +4,9 @@ import { prisma } from '../config/database';
 import { AuthRequest } from '../middleware/auth.middleware';
 import { Response, NextFunction } from 'express';
 
+/** "a, b,,c" → ['a', 'b', 'c'], capped so a long query string cannot become a huge IN list */
+const list = (value: string) => value.split(',').map((v) => v.trim()).filter(Boolean).slice(0, 100);
+
 const router = Router();
 router.use(authenticate);
 
@@ -20,8 +23,9 @@ router.get('/', async (req: AuthRequest, res: Response, next: NextFunction) => {
 
     const where = {
       userId: req.user!.userId,
-      ...(action ? { action } : {}),
-      ...(resource ? { resource } : {}),
+      // Either filter may be one value or a comma-separated list ("BACKUP_FAILED,RESTORE_FAILED")
+      ...(action ? { action: { in: list(action) } } : {}),
+      ...(resource ? { resource: { in: list(resource) } } : {}),
       ...(Object.keys(createdAt).length ? { createdAt } : {}),
     };
 
