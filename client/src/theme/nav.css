@@ -131,6 +131,46 @@ html[data-theme="blocks"] .nav-drawer { background: #f3ecdc; border-right: 3px s
 .disky-drop { display: none; position: absolute; right: 1.6em; top: 2.6em; width: 0.9em; height: 1.3em; border-radius: 50% 50% 50% 50% / 62% 62% 38% 38%; background: #9bdcff; box-shadow: inset -0.15em -0.15em 0 rgba(0, 90, 160, 0.2); animation: disky-drop 1.4s ease-in infinite; }
 @keyframes disky-drop { 0% { transform: translateY(0); opacity: 0; } 20% { opacity: 1; } 100% { transform: translateY(2.2em); opacity: 0; } }
 
+/*
+ * acts: one-off moves that briefly replace the mood's idle motion. Mascot.tsx
+ * picks them and holds the class for exactly the length given here.
+ */
+.disky.disky-act-hop { animation: disky-hop 0.8s cubic-bezier(0.3, 0, 0.4, 1) 1; }
+@keyframes disky-hop { 0%, 100% { transform: translateY(0) scale(1); } 18% { transform: scale(1.08, 0.9); } 50% { transform: translateY(-1.9em) scale(0.96, 1.05); } 82% { transform: translateY(0) scale(1.07, 0.93); } }
+.disky.disky-act-spin { animation: disky-twirl 0.9s cubic-bezier(0.4, 0, 0.3, 1) 1; }
+@keyframes disky-twirl { 0% { transform: rotate(0); } 50% { transform: translateY(-1em) rotate(180deg); } 100% { transform: rotate(360deg); } }
+.disky.disky-act-tilt { animation: disky-tilt 1.4s ease-in-out 1; }
+@keyframes disky-tilt { 0%, 100% { transform: rotate(0); } 25% { transform: rotate(-9deg); } 62% { transform: rotate(8deg); } }
+.disky.disky-act-stretch { animation: disky-stretch 1s ease-in-out 1; }
+@keyframes disky-stretch { 0%, 100% { transform: scale(1); } 30% { transform: scale(1.12, 0.86); } 62% { transform: scale(0.92, 1.1); } }
+.disky.disky-act-shiver { animation: disky-shiver 0.16s linear 5; }
+@keyframes disky-shiver { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-0.22em) rotate(-1.5deg); } 75% { transform: translateX(0.22em) rotate(1.5deg); } }
+.disky.disky-act-startle { animation: disky-startle 0.6s cubic-bezier(0.3, 0, 0.4, 1) 1; }
+@keyframes disky-startle { 0%, 100% { transform: translateY(0) scale(1); } 30% { transform: translateY(-1.1em) scale(0.94, 1.08); } }
+.disky.disky-act-nod { animation: disky-nod 1s ease-in-out 1; }
+@keyframes disky-nod { 0%, 55%, 100% { transform: translateY(0) rotate(0); } 28%, 80% { transform: translateY(0.35em) rotate(3deg); } }
+.disky.disky-act-sway { animation: disky-sway 1.8s ease-in-out 1; }
+@keyframes disky-sway { 0%, 100% { transform: rotate(0); } 25% { transform: translateX(-0.4em) rotate(-10deg); } 75% { transform: translateX(0.4em) rotate(10deg); } }
+.disky.disky-act-twitch { animation: disky-twitch 0.6s ease-in-out 1; }
+@keyframes disky-twitch { 0%, 100% { transform: none; } 30% { transform: translate(0.15em, -0.12em) rotate(2deg); } 60% { transform: translate(-0.1em, 0) rotate(-1deg); } }
+.disky-act-wave .disky-arm.r { animation: disky-wave-once 2s ease-in-out 1; }
+@keyframes disky-wave-once { 0%, 100% { transform: rotate(-18deg); } 14%, 44%, 74% { transform: rotate(-152deg); } 29%, 59% { transform: rotate(-115deg); } }
+.disky-act-wink .disky-eye.r { animation: disky-wink 0.6s ease-in-out 1; }
+@keyframes disky-wink { 0%, 100% { transform: scaleY(1); } 30%, 70% { transform: scaleY(0.1); } }
+.disky-act-glance .disky-eye { animation: disky-glance 1.6s ease-in-out 1; }
+@keyframes disky-glance { 0%, 100% { transform: translateX(0); } 18%, 42% { transform: translateX(-0.5em); } 58%, 82% { transform: translateX(0.5em); } }
+.disky.disky-act-wipe .disky-arm.l { transform-origin: 50% 10%; animation: disky-wipe 1.6s ease-in-out 1; }
+@keyframes disky-wipe { 0%, 100% { transform: rotate(18deg); } 20%, 52% { transform: rotate(168deg); } 36%, 68% { transform: rotate(146deg); } }
+.disky.disky-act-think .disky-arm { animation: none; }
+.disky-act-think .disky-eye { animation: disky-think 2.4s ease-in-out 1; }
+@keyframes disky-think { 0%, 100% { transform: none; } 18%, 82% { transform: translate(0.25em, -0.45em); } }
+.disky-act-mumble .disky-mouth { animation: disky-mumble 1.6s ease-in-out 1; }
+@keyframes disky-mumble { 0%, 100% { transform: scale(1); } 25%, 75% { transform: scale(1.4, 0.55); } 50% { transform: scale(0.8, 1.2); } }
+.disky.disky-act-pump .disky-arm.l { animation: disky-pump-l 0.2s ease-in-out 6 alternate; }
+.disky.disky-act-pump .disky-arm.r { animation: disky-pump-r 0.2s ease-in-out 6 alternate; }
+@keyframes disky-pump-l { from { transform: rotate(160deg); } to { transform: rotate(95deg); } }
+@keyframes disky-pump-r { from { transform: rotate(-160deg); } to { transform: rotate(-95deg); } }
+
 /* colours: the person's pick in Settings. Mint is the default and needs no class. */
 .disky-c-pink { --dk-a: #ffc6d8; --dk-b: #f77fa6; --dk-shade: rgba(150, 20, 70, 0.18); --dk-glow: rgba(220, 80, 130, 0.35); --dk-slot: rgba(120, 10, 60, 0.28); }
 .disky-c-pink .disky-cheek { background: #ff5f8d; }

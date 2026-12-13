@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { cn } from '../../lib/utils'
 import { useDiskyStore } from '../../store/disky.store'
 
@@ -20,6 +20,75 @@ export type Mood =
 // Moods where the eyes are shut or drawn over, so there is no pupil to steer
 const EYES_BUSY: Mood[] = ['sleeping', 'dizzy', 'cheering']
 
+/*
+ * Small things Disky does on its own between long stretches of its usual
+ * idle motion: a hop, a wink, a look around. Each mood has its own set, so a
+ * worried Disky fidgets and a happy one shows off. They are played one at a
+ * time, in random order, with a pause in between.
+ */
+type Act =
+  | 'wave' | 'hop' | 'spin' | 'tilt' | 'wink' | 'glance' | 'stretch'
+  | 'shiver' | 'wipe' | 'startle' | 'think' | 'nod' | 'twitch' | 'mumble' | 'sway' | 'pump'
+
+/** How long each one takes, in milliseconds. Must match the animation in nav.css. */
+const ACT_MS: Record<Act, number> = {
+  wave: 2000, hop: 800, spin: 900, tilt: 1400, wink: 600, glance: 1600, stretch: 1000,
+  shiver: 800, wipe: 1600, startle: 600, think: 2400, nod: 1000, twitch: 600, mumble: 1600, sway: 1800, pump: 1200,
+}
+
+const ACTS: Record<Mood, Act[]> = {
+  happy: ['wave', 'hop', 'spin', 'tilt', 'wink', 'glance', 'stretch'],
+  worried: ['glance', 'shiver', 'wipe', 'tilt'],
+  alarmed: ['startle', 'glance', 'shiver'],
+  working: ['think', 'nod', 'wipe', 'glance'],
+  sleeping: ['twitch', 'mumble', 'sway'],
+  dizzy: ['shiver', 'sway', 'tilt'],
+  cheering: ['spin', 'pump', 'stretch'],
+}
+
+// Shortest and longest rest between two acts
+const REST_MIN = 2200
+const REST_MAX = 6000
+
+/**
+ * The act Disky is in the middle of, if any. `greet` makes the first one a
+ * wave, soon after it appears. Nothing plays while the tab is hidden or when
+ * the person has asked for reduced motion.
+ */
+function useAct(mood: Mood, lively: boolean, greet: boolean): Act | null {
+  const [state, setState] = useState<{ mood: Mood; act: Act | null }>({ mood, act: null })
+
+  useEffect(() => {
+    if (!lively || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    const acts = ACTS[mood]
+    let timer = 0
+    let last: Act | null = null
+    let first = greet && mood === 'happy'
+
+    const rest = () => {
+      timer = window.setTimeout(play, first ? 500 : REST_MIN + Math.random() * (REST_MAX - REST_MIN))
+    }
+    const play = () => {
+      if (document.hidden) return rest()
+      // never the same one twice in a row
+      const choices = acts.filter((a) => a !== last)
+      const act = first ? 'wave' : choices[Math.floor(Math.random() * choices.length)]
+      first = false
+      last = act
+      setState({ mood, act })
+      timer = window.setTimeout(() => {
+        setState({ mood, act: null })
+        rest()
+      }, ACT_MS[act])
+    }
+    rest()
+    return () => window.clearTimeout(timer)
+  }, [mood, lively, greet])
+
+  // An act left over from the previous mood is dropped at once, not when its timer ends
+  return state.mood === mood ? state.act : null
+}
+
 /**
  * Disky, a floppy disk with opinions. Its eyes follow the pointer and its face
  * says how the backups are doing, so the mood is information, not decoration.
@@ -37,6 +106,9 @@ export function Mascot({ size = 260, mood = 'happy', wave = false, className }: 
   const hat = useDiskyStore((s) => s.hat)
   const glasses = useDiskyStore((s) => s.glasses)
   const tracking = !EYES_BUSY.includes(mood)
+  // The tiny Disky in the wordmark keeps still; it is a logo there, not a character
+  const lively = size >= 80
+  const act = useAct(mood, lively, wave)
 
   useEffect(() => {
     const pupils = () => ref.current?.querySelectorAll<HTMLElement>('.disky-pupil') ?? []
@@ -66,7 +138,7 @@ export function Mascot({ size = 260, mood = 'happy', wave = false, className }: 
   return (
     <div
       ref={ref}
-      className={cn('disky', `disky-${mood}`, color !== 'mint' && `disky-c-${color}`, wave && mood === 'happy' && 'disky-wave', className)}
+      className={cn('disky', `disky-${mood}`, color !== 'mint' && `disky-c-${color}`, !lively && wave && mood === 'happy' && 'disky-wave', act && `disky-act-${act}`, className)}
       style={{ fontSize: size / 13 }}
       aria-hidden
     >
