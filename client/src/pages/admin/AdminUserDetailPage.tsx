@@ -6,6 +6,7 @@ import {
 } from 'lucide-react'
 import { adminApi } from '../../services/admin.service'
 import { Button } from '../../components/ui/Button'
+import { ErrorState } from '../../components/ui/ErrorState'
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/Card'
 import { Badge } from '../../components/ui/Badge'
 import { Input } from '../../components/ui/Input'
@@ -66,12 +67,11 @@ export default function AdminUserDetailPage() {
       </div>
 
       {detail.isError ? (
-        <Card>
-          <CardContent className="py-10 text-center">
-            <p className="text-sm text-red-600 mb-3">Couldn't load user — {detail.error instanceof Error ? detail.error.message : 'Request failed'}</p>
-            <Button variant="outline" size="sm" onClick={() => detail.refetch()}><RefreshCw className="h-4 w-4" />Retry</Button>
-          </CardContent>
-        </Card>
+        <ErrorState
+          title="Couldn't load this user"
+          message={detail.error instanceof Error ? detail.error.message : 'Request failed'}
+          action={<Button variant="outline" size="sm" onClick={() => detail.refetch()}><RefreshCw className="h-4 w-4" />Retry</Button>}
+        />
       ) : detail.isLoading || !data ? (
         <>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">

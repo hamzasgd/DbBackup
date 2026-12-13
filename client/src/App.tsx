@@ -22,6 +22,7 @@ import AuditLogsPage from './pages/audit/AuditLogsPage'
 import MonitorsPage from './pages/monitors/MonitorsPage'
 import AdminPage from './pages/admin/AdminPage'
 import AdminUserDetailPage from './pages/admin/AdminUserDetailPage'
+import NotFoundPage from './pages/NotFoundPage'
 import { AdminRoute } from './components/layout/AdminRoute'
 
 function App() {
@@ -33,6 +34,7 @@ function App() {
           <Route path="/login" element={<LoginPage />} />
           <Route path="/terms" element={<TermsPage />} />
           <Route path="/register" element={<RegisterPage />} />
+          <Route path="/" element={<Navigate to="/dashboard" replace />} />
           <Route element={<ProtectedRoute />}>
             <Route element={<DashboardLayout />}>
               <Route path="/dashboard" element={<DashboardPage />} />
@@ -54,9 +56,10 @@ function App() {
                 <Route path="/admin" element={<AdminPage />} />
                 <Route path="/admin/users/:id" element={<AdminUserDetailPage />} />
               </Route>
+              {/* Signed in and the address leads nowhere: say so, inside the usual frame */}
+              <Route path="*" element={<NotFoundPage />} />
             </Route>
           </Route>
-          <Route path="*" element={<Navigate to="/dashboard" replace />} />
         </Routes>
       </BrowserRouter>
       <Toaster />

@@ -3,13 +3,15 @@ import { Link, useParams, useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import {
   Database, Table2, ChevronDown, ChevronRight,
-  Key, Hash, HardDrive, Rows3, RefreshCw, AlertCircle, ArrowLeft, Download, Link2,
+  Key, Hash, HardDrive, Rows3, RefreshCw, ArrowLeft, Download, Link2,
 } from 'lucide-react'
 import { connectionsApi, type TableInfo } from '../../services/connections.service'
 import { formatBytes, cn } from '../../lib/utils'
 import { toast } from '../../store/toast.store'
 import api from '../../lib/api'
 import { MonitorsCard } from '../../components/monitors/MonitorsCard'
+import { ErrorState } from '../../components/ui/ErrorState'
+import { Button } from '../../components/ui/Button'
 
 type ExportFormat = 'json' | 'csv' | 'sql'
 type SortOption = 'name-asc' | 'rows-desc' | 'physical-desc' | 'logical-desc' | 'idx-pct-desc' | 'extra-pct-desc'
@@ -386,21 +388,13 @@ export default function ConnectionInfoPage() {
 
       {/* Error state */}
       {isError && (
-        <div className="card flex flex-col items-center justify-center py-20 gap-3">
-          <AlertCircle className="h-10 w-10 text-red-400" />
-          <p className="text-sm font-medium text-gray-700">Failed to load database info</p>
-          <p className="text-xs text-gray-400 font-mono max-w-sm text-center">
-            {(error as { response?: { data?: { message?: string } } })?.response?.data?.message
-              ?? (error as Error)?.message
-              ?? 'Unknown error'}
-          </p>
-          <button
-            onClick={() => refetch()}
-            className="btn btn-primary btn-md mt-2 px-4 py-2 text-sm"
-          >
-            Retry
-          </button>
-        </div>
+        <ErrorState
+          title="Failed to load database info"
+          message={(error as { response?: { data?: { message?: string } } })?.response?.data?.message
+            ?? (error as Error)?.message
+            ?? 'Unknown error'}
+          action={<Button size="sm" onClick={() => refetch()}>Retry</Button>}
+        />
       )}
 
       {/* Tables */}
