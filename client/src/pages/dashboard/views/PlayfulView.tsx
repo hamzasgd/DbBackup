@@ -23,6 +23,8 @@ function jarWord(c: Coverage): string {
   if (c.busy) return 'filling up'
   if (c.overdue) return 'getting stale'
   if (!c.lastOk) return 'still empty'
+  // Nothing is overdue, but the newest good backup is old enough that the jar is nearly dry
+  if (c.freshness < 0.15) return 'running low'
   return 'all good'
 }
 
@@ -34,6 +36,17 @@ function mascot(o: Overview): { mood: Mood; note: string | null } {
   if (o.downCount > 0) return { mood: 'alarmed', note: o.downCount === 1 ? "One database isn't answering" : `${capital(countWord(o.downCount))} databases aren't answering` }
   if (o.coverage.some((c) => c.latest?.status === 'FAILED')) return { mood: 'dizzy', note: 'Dizzy: a backup failed' }
   if (o.worst === 'red') return { mood: 'alarmed', note: null }
+  // A restore rewrites a live database, so it is said before any backup that happens to be running too
+  if (o.restoring.length > 0) {
+    const r = o.restoring[0]
+    const pct = r.stage === 'RESTORING' && r.totalBytes ? Math.min(100, Math.round((r.bytesRead / r.totalBytes) * 100)) : null
+    const step = r.status === 'PENDING' ? 'waiting to start'
+      : r.stage === 'DOWNLOADING' ? 'fetching the backup'
+        : r.stage === 'DECRYPTING' ? 'unlocking the backup'
+          : r.stage === 'RESTORING' ? (pct !== null ? `${pct}%` : 'writing it back')
+            : 'getting ready'
+    return { mood: 'restoring', note: `Restoring ${r.targetName} · ${step}` }
+  }
   if (o.running.length > 0) {
     const b = o.running[0]
     const name = b.connection?.name ?? b.dbName
@@ -41,6 +54,7 @@ function mascot(o: Overview): { mood: Mood; note: string | null } {
     return { mood: 'working', note: `Writing ${name}${b.status === 'RUNNING' && b.progress > 0 ? ` · ${Math.round(b.progress)}%` : ''}${more > 0 ? ` and ${countWord(more)} more` : ''}` }
   }
   if (o.worst === 'amber') return { mood: 'worried', note: null }
+  if (o.justRestored) return { mood: 'cheering', note: `${o.justRestored.targetName} is restored!` }
   if (o.justFinished) return { mood: 'cheering', note: `Fresh backup of ${o.justFinished.connection?.name ?? o.justFinished.dbName}!` }
   const hour = new Date(o.now).getHours()
   if (hour >= 23 || hour < 6) return { mood: 'sleeping', note: 'Asleep. Nothing needs doing tonight.' }
@@ -69,11 +83,12 @@ export function PlayfulView({ o }: { o: Overview }) {
   const firstName = user?.name?.trim().split(/\s+/)[0]
   const buddy = mascot(o)
   useSoundOnNew(o.justFinished?.id ?? null, 'cheer')
+  useSoundOnNew(o.justRestored?.id ?? null, 'cheer')
   useSoundOnNew(o.backups.find((b) => b.status === 'FAILED')?.id ?? null, 'boop')
   const streak = o.streak
 
   const tucked = safe === total
-    ? (total === 1 ? 'Your database is tucked in.' : `All ${countWord(total)} databases are tucked in.`)
+    ? (total === 1 ? 'Your database is tucked in.' : total === 2 ? 'Both databases are tucked in.' : `All ${countWord(total)} databases are tucked in.`)
     : safe === 0
       ? (total === 1 ? "Your database isn't tucked in yet." : 'No database is tucked in yet.')
       : `${capital(countWord(safe))} ${safe === 1 ? 'database is' : 'databases are'} tucked in.`
@@ -120,25 +135,33 @@ export function PlayfulView({ o }: { o: Overview }) {
         {o.coverage.slice(0, 12).map((c, i) => {
           // While a backup is being written the jar shows that backup arriving, not the age of the last one
           const pouring = c.busy
-          const level = pouring ? Math.max(4, Math.round(c.latest?.progress ?? 0)) : Math.round(c.freshness * 100)
+          // A good backup that has gone old still leaves a little at the bottom: the jar is low, not untouched
+          const low = !pouring && Boolean(c.lastOk) && c.freshness < 0.15
+          const level = pouring ? Math.max(4, Math.round(c.latest?.progress ?? 0)) : low ? Math.max(7, Math.round(c.freshness * 100)) : Math.round(c.freshness * 100)
           const topped = !pouring && o.justFinished?.connectionId === c.conn.id
+          const never = !pouring && !c.lastOk
+          const face = pouring ? 'wow' : c.health === 'bad' ? 'sad' : never || low ? 'meh' : 'happy'
+          const liquid = pouring ? LIQUID.ok : c.health === 'ok' && low ? LIQUID.warn : LIQUID[c.health]
           return (
             <Link
               key={c.conn.id}
               to={`/connections/${c.conn.id}/info`}
-              className={cn('pf-clay pf-jar dash-in', `is-${c.health}`, pouring && 'is-pouring', topped && 'is-topped')}
+              className={cn('pf-clay pf-jar dash-in', `is-${c.health}`, pouring && 'is-pouring', topped && 'is-topped', low && 'is-low')}
               style={{ animationDelay: `${i * 0.07}s` }}
             >
-              <div className="pf-glass" role="img" aria-label={pouring ? `Backup ${level}% written` : `${level}% fresh`}>
+              <span className="pf-lid" aria-hidden />
+              <div className="pf-glass" role="img" aria-label={pouring ? `Backup ${level}% written` : never ? 'No backup yet' : `${level}% fresh`}>
                 {pouring && <span className="pf-pour" />}
-                {/* an empty jar is empty: no ripple left at the bottom */}
-                {(pouring || c.freshness > 0.01) && (
-                  <div className="pf-liq" style={{ '--h': `${level}%`, '--c': pouring ? LIQUID.ok : LIQUID[c.health] } as React.CSSProperties}>
+                {/* a jar that never held a backup is truly empty, and has had time to gather a cobweb */}
+                {never && <span className="pf-web" />}
+                {(pouring || low || c.freshness > 0.01) && (
+                  <div className="pf-liq" style={{ '--h': `${level}%`, '--c': liquid } as React.CSSProperties}>
                     <svg viewBox="0 0 200 14" preserveAspectRatio="none" aria-hidden><path d={WAVE} /></svg>
                     <i /><i /><i />
                   </div>
                 )}
                 {topped && <span className="pf-sparkle"><i /><i /><i /></span>}
+                <span className={cn('pf-face', `is-${face}`)} aria-hidden><i /><i /><b /></span>
               </div>
               <b>{c.conn.name}</b>
               <span>{lastLabel(c, o).text}</span>

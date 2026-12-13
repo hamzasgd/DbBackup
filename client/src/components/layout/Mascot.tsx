@@ -10,6 +10,8 @@ export type Mood =
   | 'alarmed'
   /** a backup is being written right now */
   | 'working'
+  /** a backup is being put back into a database */
+  | 'restoring'
   /** nothing to do and it is night */
   | 'sleeping'
   /** a backup failed, or the page itself fell over */
@@ -28,12 +30,12 @@ const EYES_BUSY: Mood[] = ['sleeping', 'dizzy', 'cheering']
  */
 type Act =
   | 'wave' | 'hop' | 'spin' | 'tilt' | 'wink' | 'glance' | 'stretch'
-  | 'shiver' | 'wipe' | 'startle' | 'think' | 'nod' | 'twitch' | 'mumble' | 'sway' | 'pump'
+  | 'shiver' | 'wipe' | 'startle' | 'think' | 'nod' | 'twitch' | 'mumble' | 'sway' | 'pump' | 'unspin'
 
 /** How long each one takes, in milliseconds. Must match the animation in nav.css. */
 const ACT_MS: Record<Act, number> = {
   wave: 2000, hop: 800, spin: 900, tilt: 1400, wink: 600, glance: 1600, stretch: 1000,
-  shiver: 800, wipe: 1600, startle: 600, think: 2400, nod: 1000, twitch: 600, mumble: 1600, sway: 1800, pump: 1200,
+  shiver: 800, wipe: 1600, startle: 600, think: 2400, nod: 1000, twitch: 600, mumble: 1600, sway: 1800, pump: 1200, unspin: 1000,
 }
 
 const ACTS: Record<Mood, Act[]> = {
@@ -41,6 +43,7 @@ const ACTS: Record<Mood, Act[]> = {
   worried: ['glance', 'shiver', 'wipe', 'tilt'],
   alarmed: ['startle', 'glance', 'shiver'],
   working: ['think', 'nod', 'wipe', 'glance'],
+  restoring: ['unspin', 'nod', 'glance', 'think'],
   sleeping: ['twitch', 'mumble', 'sway'],
   dizzy: ['shiver', 'sway', 'tilt'],
   cheering: ['spin', 'pump', 'stretch'],
@@ -150,7 +153,8 @@ export function Mascot({ size = 260, mood = 'happy', wave = false, className }: 
       <div className="disky-arm r" />
       <div className="disky-body" />
       <div className="disky-slot" />
-      {mood === 'working' && <div className="disky-led" />}
+      {(mood === 'working' || mood === 'restoring') && <div className="disky-led" />}
+      {mood === 'restoring' && <div className="disky-rewind"><i /><i /></div>}
       <div className="disky-eye l"><i className="disky-pupil" /></div>
       <div className="disky-eye r"><i className="disky-pupil" /></div>
       <div className="disky-cheek l" />

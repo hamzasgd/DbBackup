@@ -20,7 +20,7 @@ export function MonitorDetail({ m }: { m: MonitorView }) {
   const d = m.lastDetail ?? {}
   return (
     <div className="space-y-3 text-xs text-gray-600">
-      <p className="text-gray-500">{m.description}</p>
+      {m.description && <p className="text-gray-500">{m.description}</p>}
       {m.lastError && (
         <div className="rounded border border-amber-100 bg-amber-50 p-2 font-mono text-amber-700 break-words">{m.lastError}</div>
       )}
