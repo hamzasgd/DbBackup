@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { cn } from '../../lib/utils'
+import { useDiskyStore } from '../../store/disky.store'
 
 export type Mood =
   | 'happy'
@@ -22,6 +23,7 @@ const EYES_BUSY: Mood[] = ['sleeping', 'dizzy', 'cheering']
 /**
  * Disky, a floppy disk with opinions. Its eyes follow the pointer and its face
  * says how the backups are doing, so the mood is information, not decoration.
+ * What it wears is the person's choice in Settings and means nothing.
  */
 export function Mascot({ size = 260, mood = 'happy', wave = false, className }: {
   /** Width in pixels; everything else scales with it */
@@ -31,6 +33,9 @@ export function Mascot({ size = 260, mood = 'happy', wave = false, className }: 
   className?: string
 }) {
   const ref = useRef<HTMLDivElement>(null)
+  const color = useDiskyStore((s) => s.color)
+  const hat = useDiskyStore((s) => s.hat)
+  const glasses = useDiskyStore((s) => s.glasses)
   const tracking = !EYES_BUSY.includes(mood)
 
   useEffect(() => {
@@ -61,7 +66,7 @@ export function Mascot({ size = 260, mood = 'happy', wave = false, className }: 
   return (
     <div
       ref={ref}
-      className={cn('disky', `disky-${mood}`, wave && mood === 'happy' && 'disky-wave', className)}
+      className={cn('disky', `disky-${mood}`, color !== 'mint' && `disky-c-${color}`, wave && mood === 'happy' && 'disky-wave', className)}
       style={{ fontSize: size / 13 }}
       aria-hidden
     >
@@ -79,6 +84,8 @@ export function Mascot({ size = 260, mood = 'happy', wave = false, className }: 
       <div className="disky-cheek l" />
       <div className="disky-cheek r" />
       <div className="disky-mouth" />
+      {glasses !== 'none' && <div className={`disky-specs disky-specs-${glasses}`} />}
+      {hat !== 'none' && <div className={`disky-hat disky-hat-${hat}`} />}
       <div className="disky-drop" />
       {mood === 'sleeping' && <div className="disky-zzz"><b>z</b><b>z</b><b>z</b></div>}
       {mood === 'dizzy' && <div className="disky-stars"><i /><i /><i /></div>}

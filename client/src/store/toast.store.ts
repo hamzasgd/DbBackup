@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { playSound } from '../lib/sounds'
 
 interface Toast {
   id: string
@@ -17,6 +18,8 @@ export const useToastStore = create<ToastState>((set) => ({
   add: (type, message) => {
     const id = Math.random().toString(36).slice(2)
     set((s) => ({ toasts: [...s.toasts, { id, type, message }] }))
+    if (type === 'success') playSound('pop')
+    else if (type === 'error') playSound('boop')
     setTimeout(() => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })), 4000)
   },
   remove: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),

@@ -109,8 +109,8 @@ html[data-theme="blocks"] .nav-drawer { background: #f3ecdc; border-right: 3px s
 /* Sized in em so one drawing serves the sidebar (tiny) and the dashboard (large) */
 .disky { position: relative; flex: none; width: 13em; height: 13.5em; animation: disky-bob 2.6s ease-in-out infinite; }
 @keyframes disky-bob { 50% { transform: translateY(-0.7em) rotate(-2deg); } }
-.disky-body { position: absolute; inset: 0 0.5em 1.5em; border-radius: 2.7em; background: linear-gradient(160deg, #8ff0d2, #42cfae); box-shadow: inset 0 -0.9em 0 rgba(0, 90, 70, 0.18), inset 0 0.6em 0 rgba(255, 255, 255, 0.5), 0 1.3em 2em rgba(40, 160, 130, 0.35); }
-.disky-slot { position: absolute; left: 50%; top: 1.3em; width: 6em; height: 0.7em; margin-left: -3em; border-radius: 0.45em; background: rgba(0, 80, 60, 0.28); }
+.disky-body { position: absolute; inset: 0 0.5em 1.5em; border-radius: 2.7em; background: linear-gradient(160deg, var(--dk-a, #8ff0d2), var(--dk-b, #42cfae)); box-shadow: inset 0 -0.9em 0 var(--dk-shade, rgba(0, 90, 70, 0.18)), inset 0 0.6em 0 rgba(255, 255, 255, 0.5), 0 1.3em 2em var(--dk-glow, rgba(40, 160, 130, 0.35)); }
+.disky-slot { position: absolute; left: 50%; top: 1.3em; width: 6em; height: 0.7em; margin-left: -3em; border-radius: 0.45em; background: var(--dk-slot, rgba(0, 80, 60, 0.28)); }
 .disky-eye { position: absolute; top: 4.2em; width: 2.7em; height: 3.1em; border-radius: 50%; background: #fff; box-shadow: inset 0 -0.25em 0 rgba(0, 0, 0, 0.08); overflow: hidden; animation: disky-blink 4.5s infinite; }
 .disky-eye.l { left: 2.9em; }
 .disky-eye.r { right: 2.9em; }
@@ -121,7 +121,7 @@ html[data-theme="blocks"] .nav-drawer { background: #f3ecdc; border-right: 3px s
 .disky-cheek { position: absolute; top: 7.5em; width: 1.3em; height: 0.8em; border-radius: 50%; background: #ff9fb5; opacity: 0.8; }
 .disky-cheek.l { left: 1.7em; }
 .disky-cheek.r { right: 1.7em; }
-.disky-arm { position: absolute; top: 6.5em; width: 1.7em; height: 3.5em; border-radius: 1em; background: #42cfae; box-shadow: inset 0 -0.4em 0 rgba(0, 90, 70, 0.18); }
+.disky-arm { position: absolute; top: 6.5em; width: 1.7em; height: 3.5em; border-radius: 1em; background: var(--dk-b, #42cfae); box-shadow: inset 0 -0.4em 0 var(--dk-shade, rgba(0, 90, 70, 0.18)); }
 .disky-arm.l { left: -0.6em; transform: rotate(18deg); }
 .disky-arm.r { right: -0.6em; transform: rotate(-18deg); transform-origin: 50% 10%; }
 .disky-wave .disky-arm.r { animation: disky-wave 1.2s ease-in-out infinite; }
@@ -130,6 +130,39 @@ html[data-theme="blocks"] .nav-drawer { background: #f3ecdc; border-right: 3px s
 @keyframes disky-shadow { 50% { transform: scale(0.82); } }
 .disky-drop { display: none; position: absolute; right: 1.6em; top: 2.6em; width: 0.9em; height: 1.3em; border-radius: 50% 50% 50% 50% / 62% 62% 38% 38%; background: #9bdcff; box-shadow: inset -0.15em -0.15em 0 rgba(0, 90, 160, 0.2); animation: disky-drop 1.4s ease-in infinite; }
 @keyframes disky-drop { 0% { transform: translateY(0); opacity: 0; } 20% { opacity: 1; } 100% { transform: translateY(2.2em); opacity: 0; } }
+
+/* colours: the person's pick in Settings. Mint is the default and needs no class. */
+.disky-c-pink { --dk-a: #ffc6d8; --dk-b: #f77fa6; --dk-shade: rgba(150, 20, 70, 0.18); --dk-glow: rgba(220, 80, 130, 0.35); --dk-slot: rgba(120, 10, 60, 0.28); }
+.disky-c-pink .disky-cheek { background: #ff5f8d; }
+.disky-c-violet { --dk-a: #cdbdff; --dk-b: #8f72f5; --dk-shade: rgba(50, 20, 130, 0.2); --dk-glow: rgba(110, 80, 220, 0.35); --dk-slot: rgba(40, 10, 110, 0.3); }
+.disky-c-sky { --dk-a: #b0e0ff; --dk-b: #4aa8f0; --dk-shade: rgba(0, 60, 130, 0.18); --dk-glow: rgba(50, 130, 220, 0.35); --dk-slot: rgba(0, 50, 110, 0.28); }
+.disky-c-sun { --dk-a: #ffe795; --dk-b: #ffb938; --dk-shade: rgba(140, 80, 0, 0.2); --dk-glow: rgba(230, 160, 30, 0.35); --dk-slot: rgba(120, 70, 0, 0.3); }
+
+/* hats: they sit on the top edge and go wherever Disky goes */
+.disky-hat { position: absolute; }
+.disky-hat::before, .disky-hat::after { content: ""; position: absolute; }
+.disky-hat-cap { left: 3em; top: -1.7em; width: 7em; height: 2.7em; border-radius: 3.5em 3.5em 0.4em 0.4em; background: linear-gradient(180deg, #7483ff, #5262ea); box-shadow: inset 0 -0.35em 0 rgba(20, 30, 120, 0.25); }
+.disky-hat-cap::after { right: -2.3em; bottom: 0; width: 3.6em; height: 0.85em; border-radius: 0.3em 0.8em 0.8em 0.3em; background: #3f4fd6; }
+.disky-hat-cap::before { left: 50%; top: -0.35em; width: 0.9em; height: 0.7em; margin-left: -0.45em; border-radius: 50%; background: #3f4fd6; }
+.disky-hat-party { left: 4.6em; top: -4.3em; width: 4em; height: 5em; transform: rotate(-9deg); transform-origin: 50% 100%; }
+.disky-hat-party::before { inset: 0; background: repeating-linear-gradient(135deg, #f7608c 0 0.7em, #ffd15c 0.7em 1.4em); clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+.disky-hat-party::after { left: 50%; top: -0.7em; width: 1.4em; height: 1.4em; margin-left: -0.7em; border-radius: 50%; background: #8f72f5; box-shadow: inset 0 -0.25em 0 rgba(40, 10, 110, 0.3); }
+.disky-hat-crown { left: 3.4em; top: -2.5em; width: 6.2em; height: 3.2em; }
+.disky-hat-crown::before { inset: 0; background: linear-gradient(180deg, #ffe27a, #ffb938); clip-path: polygon(0 100%, 0 18%, 25% 58%, 50% 0, 75% 58%, 100% 18%, 100% 100%); }
+.disky-hat-crown::after { left: 50%; bottom: 0.45em; width: 0.9em; height: 0.9em; margin-left: -0.45em; border-radius: 50%; background: #f7608c; box-shadow: -1.9em 0 0 -0.12em #5fb4ff, 1.9em 0 0 -0.12em #5fb4ff; }
+.disky-hat-beanie { left: 2.5em; top: -1.6em; width: 8em; height: 3.3em; border-radius: 4em 4em 0.6em 0.6em; background: repeating-linear-gradient(90deg, #f7608c 0 0.9em, #ee4a7b 0.9em 1.8em); }
+.disky-hat-beanie::before { left: -0.35em; right: -0.35em; bottom: -0.1em; height: 1.1em; border-radius: 0.55em; background: #dc2f6b; box-shadow: inset 0 -0.25em 0 rgba(120, 10, 60, 0.25); }
+.disky-hat-beanie::after { left: 50%; top: -1em; width: 1.7em; height: 1.7em; margin-left: -0.85em; border-radius: 50%; background: #fff; box-shadow: inset 0 -0.3em 0 rgba(120, 90, 160, 0.2); }
+
+/* glasses. Shades hide the eyes; the mouth and arms still give the mood away. */
+.disky-specs { position: absolute; left: 2.3em; right: 2.3em; }
+.disky-specs::before, .disky-specs::after { content: ""; position: absolute; top: 0; width: 3.7em; height: 100%; }
+.disky-specs::before { left: 0; }
+.disky-specs::after { right: 0; }
+.disky-specs-round { top: 3.9em; height: 3.7em; background: linear-gradient(#2b2340, #2b2340) 50% 1.3em / 1.2em 0.32em no-repeat; }
+.disky-specs-round::before, .disky-specs-round::after { border: 0.32em solid #2b2340; border-radius: 50%; background: rgba(255, 255, 255, 0.18); }
+.disky-specs-shades { top: 4.3em; height: 2.7em; background: linear-gradient(#2b2340, #2b2340) 50% 0.25em / 1.4em 0.4em no-repeat; }
+.disky-specs-shades::before, .disky-specs-shades::after { border-radius: 0.5em 0.5em 1.7em 1.7em; background: linear-gradient(135deg, #5a4d78 0 22%, #2b2340 22%); }
 
 /* worried: something wants a look. A flat mouth and a bead of sweat. */
 .disky-worried .disky-mouth { top: 8.4em; width: 1.8em; height: 0.36em; margin-left: -0.9em; border-radius: 0.3em; transform: rotate(-6deg); }
