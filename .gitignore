@@ -35,6 +35,7 @@ Thumbs.db
 # Tool state
 .v2c/
 .video_agent/
+.zcode/
 
 # TypeScript incremental build artifacts
 *.tsbuildinfo
