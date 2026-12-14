@@ -1,7 +1,8 @@
 import crypto from 'crypto';
 import mysql from 'mysql2';
 import type { Duplex } from 'stream';
-import { fieldModes, maskCell, refusal, type AnswerField, type ColumnMode, type MaskConfig } from './mcp-mask';
+import { fieldModes, maskCell, type AnswerField, type ColumnMode, type MaskConfig } from './mcp-mask';
+import { statementRefusal } from './mcp-statement';
 
 /**
  * AI access (MCP) to one DB access. The AI's queries are sent over a MySQL connection *into the gateway*
@@ -118,8 +119,9 @@ export class McpAccessPool {
 
   /** Run one statement as the access, one at a time per access */
   run(access: McpAccess, clientIp: string, sql: string, timeoutMs = QUERY_TIMEOUT_MS): Promise<QueryAnswer> {
-    // Before anything is opened or sent: a statement that names a hidden column never reaches the database
-    const refused = refusal(sql, access.mask);
+    // Before anything is opened or sent: a statement that names a hidden column, or uses a starred one in a way
+    // that would hand it over, never reaches the database
+    const refused = statementRefusal(sql, access.mask);
     if (refused) return Promise.reject(new McpToolError(refused));
     let entry = this.entries.get(access.id);
     try {

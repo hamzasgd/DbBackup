@@ -96,16 +96,15 @@ describe.skipIf(!MARIADB)('MCP access: hidden and starred columns', () => {
     expect(answerText(a)).toMatch(/The values of email, phone are starred or hidden/);
   });
 
-  it('is not fooled by an alias, a join, a derived table or a UNION', async () => {
+  it('is not fooled by an alias or a join', async () => {
     expect((await run('SELECT c.email AS x, s.domain FROM customers c JOIN shops s ON s.customer_id = c.id')).rows)
       .toEqual([['ham***@c***.com', 'a.myshopify.com']]);
-    expect((await run('SELECT d.* FROM (SELECT id, email FROM customers ORDER BY id LIMIT 1) d')).rows).toEqual([[1, 'ham***@c***.com']]);
-    expect((await run("SELECT id, email FROM customers WHERE id = 1 UNION ALL SELECT 0, 'x'")).rows[0]).toEqual([1, 'ham***@c***.com']);
+    expect((await run('SELECT `email` AS id, id AS email FROM customers WHERE id = 1')).rows).toEqual([['ham***@c***.com', 1]]);
   });
 
-  it('stars an e-mail address that comes out of an expression', async () => {
-    expect((await run("SELECT CONCAT(email, '') AS e, UPPER(email) AS u FROM customers WHERE id = 1")).rows)
-      .toEqual([['ham***@c***.com', 'HAM***@C***.COM']]);
+  it('stars an e-mail address that comes out of an expression over a column without a rule', async () => {
+    expect((await run("SELECT CONCAT(note, '') AS n, UPPER(note) AS u FROM customers WHERE id = 1")).rows)
+      .toEqual([['asked to be reached at oth***@s***.io', 'ASKED TO BE REACHED AT OTH***@S***.IO']]);
   });
 
   it('still finds a customer by e-mail, and answers with the id', async () => {
@@ -126,6 +125,20 @@ describe.skipIf(!MARIADB)('MCP access: hidden and starred columns', () => {
     const a = await run('SELECT * FROM shops');
     expect(a.rows).toEqual([[7, 'a.myshopify.com', HIDDEN, 1]]);
     expect(a.masked).toEqual(['access_token']);
+  });
+
+  it('refuses a starred column inside a function, which would hand it over in another shape', async () => {
+    const before = log.length;
+    for (const sql of [
+      'SELECT REVERSE(email) FROM customers',
+      'SELECT HEX(email) FROM customers',
+      'SELECT SUBSTRING(email, 1, 6) FROM customers',
+      'SELECT TO_BASE64(phone) FROM customers',
+      "SELECT id FROM customers WHERE email LIKE 'h%'",
+      'SELECT id FROM customers ORDER BY email',
+      'SELECT x FROM (SELECT email AS x FROM customers) d',
+    ]) await expect(pool.run(access(), '198.51.100.7', sql), sql).rejects.toThrow(/starred for AI access/);
+    expect(log.length).toBe(before);
   });
 
   it('stars a token reached without naming its column', async () => {

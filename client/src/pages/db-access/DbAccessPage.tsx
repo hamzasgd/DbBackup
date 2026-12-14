@@ -449,7 +449,10 @@ function SensitiveColumns({ a, saving, save }: {
       </div>
       <p className="text-xs text-gray-500">
         Keeps personal data and secrets from the AI. <b>Starred</b>: the AI gets <code>ham***@c***.com</code>, and can
-        still look a row up by the full value. <b>Hidden</b>: a statement that names the column is refused. Only AI
+        still look a row up by the full value (<code>WHERE email = &apos;...&apos;</code>). It cannot use the column
+        in any other way: not inside a function (<code>REVERSE</code>, <code>SUBSTRING</code>, <code>HEX</code>, ...),
+        not with <code>LIKE</code>, and not in <code>ORDER BY</code>, a join or a subquery. <b>Hidden</b>: a statement
+        that names the column is refused. With a rule set, a statement DbBackup cannot read is refused too. Only AI
         (MCP) sessions are affected: someone who logs in with this access&apos;s password sees everything.
       </p>
       {rules.length > 0 && (
