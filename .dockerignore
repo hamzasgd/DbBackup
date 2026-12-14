@@ -1,9 +1,24 @@
-node_modules
+# A pattern without **/ matches at the top of the checkout only, so everything that
+# also exists inside server/ and client/ is written with it.
+
 .git
+.github
+.claude
 .v2c
 .video_agent
 plans
+docs
 *.md
-.env*
+
+# Installed and built on the host: the image installs and builds its own. A host
+# client/dist also breaks the client build (its swap step cannot rename a copied folder).
+**/node_modules
+**/dist
+**/dist-next
+**/dist-old
+**/coverage
+
+# Secrets and data of the host's own install
+**/.env*
+**/logs
 backups/
-dist/

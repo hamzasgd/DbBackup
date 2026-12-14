@@ -150,7 +150,8 @@
 ```
 DbBackup/
 ├── package.json                # npm workspaces root
-├── docker-compose.yml          # PostgreSQL 16 + Redis 7
+├── docker-compose.yml          # The full app: DbBackup + PostgreSQL 16 + Redis 7
+├── docker-compose.dev.yml      # PostgreSQL + Redis only, for running from source
 │
 ├── client/                     # React + Vite frontend
 │   ├── src/
@@ -203,7 +204,56 @@ DbBackup/
 
 ---
 
+## 🐳 Quick start with Docker
+
+The whole app (DbBackup with its own PostgreSQL and Redis) runs from one compose file. The image
+includes the database tools it needs (`mysqldump`, `pg_dump`, `mongodump`, `redis-cli`).
+
+```bash
+git clone https://github.com/hamzasgd/DbBackup.git
+cd DbBackup
+```
+
+Create a `.env` with secrets generated for this install:
+
+```bash
+cat > .env <<EOF
+JWT_ACCESS_SECRET=$(openssl rand -hex 32)
+JWT_REFRESH_SECRET=$(openssl rand -hex 32)
+ENCRYPTION_KEY=$(openssl rand -hex 32)
+REDIS_PASSWORD=$(openssl rand -hex 32)
+DB_PASSWORD=$(openssl rand -hex 32)
+EOF
+```
+
+Start it with the published image:
+
+```bash
+docker compose pull
+docker compose up -d --no-build
+```
+
+or build the image from the checkout instead:
+
+```bash
+docker compose up -d --build
+```
+
+Open <http://localhost:3001> and register your first account.
+
+- The image is `ghcr.io/hamzasgd/dbbackup`, for `amd64` and `arm64`. `latest` is the newest release;
+  set `DBBACKUP_VERSION=1.0.0` in `.env` to stay on one version.
+- **Keep `.env` safe and backed up off this server.** `ENCRYPTION_KEY` protects every stored
+  database password, SSH key and storage credential: without it they cannot be read again.
+- Behind a reverse proxy or on another address, set `CLIENT_URL` (and `TRUST_PROXY`) in `.env`.
+  Read [Security & Data Safety](#-security--data-safety--read-this-before-production) before
+  putting it on the internet.
+
+---
+
 ## 📋 Prerequisites
+
+These are for running DbBackup **from source**, for development. With Docker (above) you need none of them.
 
 - **Node.js** ≥ 20 (22 LTS recommended; the Docker image uses Node 22)
 - **Docker** & **Docker Compose** (for PostgreSQL and Redis)
@@ -228,12 +278,12 @@ cd DbBackup
 ### 2. Start infrastructure
 
 ```bash
-docker compose up -d
+docker compose -f docker-compose.dev.yml up -d
 ```
 
-This starts **PostgreSQL** on port `5433` and **Redis** on port `6379`.
+This starts **PostgreSQL** on port `5433` and **Redis** on port `6379`, both reachable from this machine only.
 
-> **Note:** Port `5433` is used to avoid conflicts with a local PostgreSQL on `5432`. Change it in `docker-compose.yml` if needed.
+> **Note:** Port `5433` is used to avoid conflicts with a local PostgreSQL on `5432`. Change it in `docker-compose.dev.yml` if needed.
 
 ### 3. Install dependencies
 
@@ -732,12 +782,22 @@ Backwards compatibility: existing connections, backups, and unencrypted backups 
 
 ## 🐳 Docker Services
 
-| Service | Image | Host Port | Container Port |
-|---|---|---|---|
-| PostgreSQL | `postgres:16-alpine` | `5433` | `5432` |
-| Redis | `redis:7-alpine` | `6379` | `6379` |
+**`docker-compose.yml`** (the full app, see [Quick start with Docker](#-quick-start-with-docker)):
 
-Both services include health checks and persistent Docker volumes.
+| Service | Image | Host Port |
+|---|---|---|
+| DbBackup | `ghcr.io/hamzasgd/dbbackup` | `3001` (`APP_PORT`) |
+| PostgreSQL | `postgres:16-alpine` | not published |
+| Redis | `redis:7-alpine` | not published |
+
+**`docker-compose.dev.yml`** (for running from source):
+
+| Service | Image | Host Port |
+|---|---|---|
+| PostgreSQL | `postgres:16-alpine` | `127.0.0.1:5433` |
+| Redis | `redis:7-alpine` | `127.0.0.1:6379` |
+
+All services include health checks and persistent Docker volumes.
 
 ---
 

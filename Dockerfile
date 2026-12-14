@@ -1,6 +1,10 @@
 # ─── Build stage: compile client + server ──────────────────────────────────
 FROM node:22-alpine AS build
 
+# Prisma picks its engine by the OpenSSL it finds. Without the openssl binary it cannot tell,
+# falls back to the OpenSSL 1.1 engine, and that one does not load on this image (OpenSSL 3).
+RUN apk add --no-cache openssl
+
 WORKDIR /app
 
 # Copy workspace root (package.json + npm workspaces lockfile)
@@ -20,8 +24,8 @@ RUN npm run build -w dbbackup-server && npm run build -w client
 # ─── Runtime stage: slim image ─────────────────────────────────────────────
 FROM node:22-alpine
 
-# CLI tools for backup engines
-RUN apk add --no-cache mysql-client postgresql17-client mongodb-tools redis
+# CLI tools for backup engines, and openssl for Prisma (see the build stage)
+RUN apk add --no-cache openssl mysql-client postgresql17-client mongodb-tools redis
 
 WORKDIR /app
 
