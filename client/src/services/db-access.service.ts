@@ -35,6 +35,20 @@ export interface DbAccess {
   mcpRowLimit: number
   /** The start of the token, to recognise it */
   mcpKeyPrefix: string | null
+  /** Columns an AI session may not read in full */
+  mcpColumnRules: ColumnRule[]
+  /** Also star anything in an AI answer that looks like an e-mail address or a token */
+  mcpMaskPatterns: boolean
+}
+
+/** MASK: values come back starred, the column can still be filtered on. HIDE: the column cannot be used at all */
+export type ColumnMode = 'MASK' | 'HIDE'
+
+export interface ColumnRule {
+  /** A table name, or `*` for the column in any table */
+  table: string
+  column: string
+  mode: ColumnMode
 }
 
 /** What to put in DBeaver, DbGate or the mysql client */
@@ -103,7 +117,11 @@ export const dbAccessApi = {
     api.post<{ success: boolean; data: { access: DbAccess; settings: ClientSettings } }>('/db-access', data),
   update: (id: string, data: Partial<Omit<AccessInput, 'connectionId' | 'username' | 'database'>> & { enabled?: boolean }) =>
     api.patch<{ success: boolean; data: { access: DbAccess; warning?: string | null } }>(`/db-access/${id}`, data),
-  setMcp: (id: string, data: { enabled?: boolean; mcpOnly?: boolean; rowLimit?: number; regenerate?: boolean }) =>
+  /** The columns of the tables the access covers, per table */
+  columns: (id: string) => api.get<{ success: boolean; data: { columns: Record<string, string[]> } }>(`/db-access/${id}/columns`),
+  setMcp: (id: string, data: {
+    enabled?: boolean; mcpOnly?: boolean; rowLimit?: number; regenerate?: boolean; columnRules?: ColumnRule[]; maskPatterns?: boolean
+  }) =>
     api.post<{ success: boolean; data: { access: DbAccess; token: string | null } }>(`/db-access/${id}/mcp`, data),
   resetPassword: (id: string) => api.post<{ success: boolean; data: { settings: ClientSettings } }>(`/db-access/${id}/password`),
   // The server gives up on dropping the database user after 45 s; this is the backstop so the page never waits for ever

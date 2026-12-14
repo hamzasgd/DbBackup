@@ -870,6 +870,11 @@ model DbAccess {
   mcpOnly         Boolean           @default(false)
   /// The most rows one MCP query returns
   mcpRowLimit     Int               @default(500)
+  /// Columns an AI (MCP) session may not read in full: [{ table, column, mode }], mode MASK (values starred) or
+  /// HIDE (the column cannot be used). `table` may be `*`. Applied by the MCP endpoint only; see mcp-mask.ts
+  mcpColumnRules  Json              @default("[]")
+  /// Also star anything in an MCP answer that looks like an e-mail address or a token
+  mcpMaskPatterns Boolean           @default(false)
   lastUsedAt      DateTime?
   createdAt       DateTime          @default(now())
   updatedAt       DateTime          @updatedAt

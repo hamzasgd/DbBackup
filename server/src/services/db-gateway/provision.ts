@@ -305,3 +305,16 @@ export async function listTables(config: ConnectionConfig, database: string): Pr
     return rows.map((r) => String(r.t));
   });
 }
+
+/** The columns of a database's tables (of `tables` only, when some are given), per table, in the table's order */
+export async function listColumns(config: ConnectionConfig, database: string, tables: string[] = []): Promise<Record<string, string[]>> {
+  return withAdmin(config, async (c) => {
+    const [rows] = await c.query<mysql2.RowDataPacket[]>(
+      'SELECT TABLE_NAME AS t, COLUMN_NAME AS c FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ?'
+      + (tables.length ? ' AND TABLE_NAME IN (?)' : '') + ' ORDER BY TABLE_NAME, ORDINAL_POSITION',
+      tables.length ? [database, tables] : [database]);
+    const out: Record<string, string[]> = {};
+    for (const r of rows) (out[String(r.t)] ??= []).push(String(r.c));
+    return out;
+  });
+}

@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import mysql from 'mysql2';
 import type { Duplex } from 'stream';
+import { fieldModes, maskCell, refusal, type AnswerField, type ColumnMode, type MaskConfig } from './mcp-mask';
 
 /**
  * AI access (MCP) to one DB access. The AI's queries are sent over a MySQL connection *into the gateway*
@@ -20,6 +21,8 @@ export interface McpAccess {
   username: string;
   database: string;
   rowLimit: number;
+  /** Columns the AI may not read in full, and whether e-mail addresses and tokens are starred (see mcp-mask.ts) */
+  mask?: MaskConfig;
 }
 
 /** Opens a stream into the gateway logged in as the access; null while the gateway is not running */
@@ -115,6 +118,9 @@ export class McpAccessPool {
 
   /** Run one statement as the access, one at a time per access */
   run(access: McpAccess, clientIp: string, sql: string, timeoutMs = QUERY_TIMEOUT_MS): Promise<QueryAnswer> {
+    // Before anything is opened or sent: a statement that names a hidden column never reaches the database
+    const refused = refusal(sql, access.mask);
+    if (refused) return Promise.reject(new McpToolError(refused));
     let entry = this.entries.get(access.id);
     try {
       if (!entry || entry.closed) entry = this.open(access, clientIp);
@@ -126,7 +132,7 @@ export class McpAccessPool {
       await e.ready;
       if (e.closed) throw new McpToolError('The session was ended: try again');
       try {
-        return await runQuery(e.conn, sql, access.rowLimit, timeoutMs, () => {
+        return await runQuery(e.conn, sql, access.rowLimit, timeoutMs, access.mask, () => {
           // Past the timeout the connection is dropped: that is the only way to stop the query from here
           if (this.entries.get(access.id) === e) this.entries.delete(access.id);
           e.closed = true;
@@ -142,7 +148,11 @@ export class McpAccessPool {
 }
 
 export type QueryAnswer =
-  | { kind: 'rows'; columns: string[]; rows: unknown[][]; returned: number; total: number; cut: string | null }
+  | {
+    kind: 'rows'; columns: string[]; rows: unknown[][]; returned: number; total: number; cut: string | null;
+    /** The columns of the answer whose values are starred or hidden by a column rule */
+    masked?: string[];
+  }
   | { kind: 'ok'; affectedRows: number; insertId: number | string; warnings: number };
 
 /** A value as text the AI can read: long text cut, binary data described */
@@ -157,9 +167,12 @@ export function cell(v: unknown): unknown {
   return v;
 }
 
-function runQuery(conn: mysql.Connection, sql: string, rowLimit: number, timeoutMs: number, onTimeout: () => void): Promise<QueryAnswer> {
+function runQuery(
+  conn: mysql.Connection, sql: string, rowLimit: number, timeoutMs: number, mask: MaskConfig | undefined, onTimeout: () => void,
+): Promise<QueryAnswer> {
   return new Promise((resolve, reject) => {
     let columns: string[] | null = null;
+    let modes: (ColumnMode | null)[] = [];
     const rows: unknown[][] = [];
     let total = 0;
     let size = 0;
@@ -176,16 +189,20 @@ function runQuery(conn: mysql.Connection, sql: string, rowLimit: number, timeout
     // It is not trusted: it runs over the gateway as the access, so the access's database user and its GRANTs, the
     // gateway's refused commands and the query log all apply, and multipleStatements is off.
     const q = conn.query({ sql, rowsAsArray: true });
-    q.on('fields', (fields: { name: string }[] | undefined) => {
+    q.on('fields', (fields: AnswerField[] | undefined) => {
       // A statement with several result sets (CALL): the first one is returned. An OK answer has no fields
-      if (!columns && fields) columns = fields.map((f) => f.name);
+      if (!columns && fields) {
+        columns = fields.map((f) => f.name);
+        modes = fieldModes(fields, mask);
+      }
     });
     q.on('result', (row: unknown, index?: number) => {
       if (Array.isArray(row)) {
         if (index && index > 0) return;
         total++;
         if (rows.length >= rowLimit || cutBySize) return;
-        const r = row.map(cell);
+        // Starred or hidden first, then cut: the cut must not be what decides how much of a value is shown
+        const r = mask ? row.map((v, i) => cell(maskCell(v, modes[i] ?? null, mask))) : row.map(cell);
         size += JSON.stringify(r).length;
         if (size > MAX_ANSWER) { cutBySize = true; return; }
         rows.push(r);
@@ -208,7 +225,8 @@ function runQuery(conn: mysql.Connection, sql: string, rowLimit: number, timeout
         const cut = cutBySize
           ? `Only the first ${rows.length} rows fit in one answer (about ${MAX_ANSWER / 1_000_000} MB): select fewer columns or rows`
           : total > rows.length ? `Only the first ${rows.length} of ${total} rows are returned (the limit for this access): use LIMIT/WHERE to narrow it` : null;
-        resolve({ kind: 'rows', columns, rows, returned: rows.length, total, cut });
+        const masked = columns.filter((_, i) => modes[i]);
+        resolve({ kind: 'rows', columns, rows, returned: rows.length, total, cut, ...(masked.length ? { masked } : {}) });
       } else {
         resolve(ok ?? { kind: 'ok', affectedRows: 0, insertId: 0, warnings: 0 });
       }
@@ -277,5 +295,9 @@ export function answerText(a: QueryAnswer): string {
   if (a.kind === 'ok') {
     return JSON.stringify({ affectedRows: a.affectedRows, insertId: a.insertId, warnings: a.warnings });
   }
-  return JSON.stringify({ columns: a.columns, rows: a.rows, returned: a.returned, ...(a.cut ? { note: a.cut } : {}) });
+  const notes = [
+    a.cut,
+    a.masked?.length ? `The values of ${a.masked.join(', ')} are starred or hidden for AI access: work with the row's id instead` : null,
+  ].filter(Boolean);
+  return JSON.stringify({ columns: a.columns, rows: a.rows, returned: a.returned, ...(notes.length ? { note: notes.join('. ') } : {}) });
 }

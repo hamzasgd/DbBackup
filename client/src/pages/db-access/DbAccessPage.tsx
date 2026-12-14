@@ -2,7 +2,8 @@ import { useMemo, useState } from 'react'
 import axios from 'axios'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  AlertTriangle, Bot, CheckCircle2, ChevronDown, ChevronRight, Copy, Download, KeyRound, Pencil, Plug, Plus, Power, RotateCcw, Trash2, XCircle,
+  AlertTriangle, Bot, CheckCircle2, ChevronDown, ChevronRight, Copy, Download, EyeOff, KeyRound, Pencil, Plug, Plus, Power, RotateCcw, Sparkles,
+  Trash2, X, XCircle,
 } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/Card'
 import { Button } from '../../components/ui/Button'
@@ -12,7 +13,7 @@ import { Modal } from '../../components/ui/Modal'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { connectionsApi } from '../../services/connections.service'
 import {
-  dbAccessApi, type AccessInput, type ClientSettings, type DbAccess, type GatewayStatus,
+  dbAccessApi, type AccessInput, type ClientSettings, type ColumnMode, type ColumnRule, type DbAccess, type GatewayStatus,
 } from '../../services/db-access.service'
 import { toast } from '../../store/toast.store'
 import { formatBytes, formatDate, getApiErrorMessage } from '../../lib/utils'
@@ -398,6 +399,115 @@ function Sessions({ access }: { access: DbAccess }) {
   )
 }
 
+/** Column names that usually hold a secret (hidden) or something personal (starred), for the suggestions */
+const SECRET_COLUMN = /(password|passwd|secret|token|api_?key|private_?key|credential)/i
+const PERSONAL_COLUMN = /(e_?mail|phone|mobile|first_?name|last_?name|full_?name|address|birth|iban)/i
+
+const MODE_OPTIONS: { label: string; value: ColumnMode }[] = [
+  { label: 'Starred (ham***)', value: 'MASK' },
+  { label: 'Hidden (cannot be used)', value: 'HIDE' },
+]
+
+const ruleKey = (r: { table: string; column: string }) => `${r.table}.${r.column}`.toLowerCase()
+
+/** What an AI session may not read in full: columns that are starred or hidden, and e-mail addresses and tokens anywhere */
+function SensitiveColumns({ a, saving, save }: {
+  a: DbAccess; saving: boolean; save: (data: { columnRules?: ColumnRule[]; maskPatterns?: boolean }) => void
+}) {
+  const rules = a.mcpColumnRules
+  const [adding, setAdding] = useState(false)
+  const [table, setTable] = useState('')
+  const [column, setColumn] = useState('')
+  const [mode, setMode] = useState<ColumnMode>('MASK')
+  // Asked of the database, so only once someone wants to add a rule
+  const columnsQuery = useQuery({
+    queryKey: ['db-access-columns', a.id],
+    queryFn: () => dbAccessApi.columns(a.id),
+    enabled: adding,
+    staleTime: 60_000,
+  })
+  const columns = columnsQuery.data?.data.data.columns ?? {}
+  const tables = Object.keys(columns)
+  const taken = new Set(rules.map(ruleKey))
+  const suggestions: ColumnRule[] = tables.flatMap((t) => columns[t]
+    .filter((c) => !taken.has(ruleKey({ table: t, column: c })) && (SECRET_COLUMN.test(c) || PERSONAL_COLUMN.test(c)))
+    .map((c) => ({ table: t, column: c, mode: SECRET_COLUMN.test(c) ? 'HIDE' as const : 'MASK' as const })))
+  const add = () => {
+    if (!table || !column) return
+    save({ columnRules: [...rules.filter((r) => ruleKey(r) !== ruleKey({ table, column })), { table, column, mode }] })
+    setColumn('')
+  }
+  return (
+    <div className="rounded-lg border border-gray-200 p-3 space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <EyeOff className="h-4 w-4 text-gray-500" />
+        <p className="text-sm font-medium text-gray-700">Sensitive columns</p>
+        {rules.length > 0 && <span className="text-xs font-medium rounded px-1.5 py-0.5 bg-gray-100 text-gray-700">{rules.length}</span>}
+        {!adding && (
+          <Button className="ml-auto" size="sm" variant="outline" onClick={() => setAdding(true)}><Plus className="h-3.5 w-3.5" />Add a column</Button>
+        )}
+      </div>
+      <p className="text-xs text-gray-500">
+        Keeps personal data and secrets from the AI. <b>Starred</b>: the AI gets <code>ham***@c***.com</code>, and can
+        still look a row up by the full value. <b>Hidden</b>: a statement that names the column is refused. Only AI
+        (MCP) sessions are affected: someone who logs in with this access&apos;s password sees everything.
+      </p>
+      {rules.length > 0 && (
+        <ul className="divide-y divide-gray-100 rounded border border-gray-200">
+          {rules.map((r) => (
+            <li key={ruleKey(r)} className="flex items-center gap-2 px-2 py-1.5 text-sm">
+              <code className="min-w-0 flex-1 truncate">{r.table === '*' ? 'any table' : r.table}.{r.column}</code>
+              <Select aria-label={`How ${r.column} is kept from the AI`} className="py-1 text-xs" disabled={saving} value={r.mode}
+                onChange={(e) => save({ columnRules: rules.map((x) => (x === r ? { ...x, mode: e.target.value as ColumnMode } : x)) })}
+                options={MODE_OPTIONS} />
+              <button type="button" className="p-1 text-gray-400 hover:text-red-600" disabled={saving}
+                aria-label={`Stop keeping ${r.column} from the AI`} onClick={() => save({ columnRules: rules.filter((x) => x !== r) })}>
+                <X className="h-4 w-4" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {adding && (
+        columnsQuery.isLoading ? <p className="text-xs text-gray-500">Reading the columns from the database…</p>
+          : columnsQuery.isError ? <p className="text-xs text-red-600">{getApiErrorMessage(columnsQuery.error, 'Could not read the columns')}</p>
+            : (
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-end gap-2">
+                  <Select aria-label="Table" value={table} onChange={(e) => { setTable(e.target.value); setColumn('') }}
+                    options={[{ label: 'Table', value: '' }, ...tables.map((t) => ({ label: t, value: t }))]} />
+                  <Select aria-label="Column" value={column} disabled={!table} onChange={(e) => setColumn(e.target.value)}
+                    options={[{ label: 'Column', value: '' }, ...(columns[table] ?? []).map((c) => ({ label: c, value: c }))]} />
+                  <Select aria-label="How it is kept from the AI" value={mode} onChange={(e) => setMode(e.target.value as ColumnMode)} options={MODE_OPTIONS} />
+                  <Button size="sm" loading={saving} disabled={!table || !column} onClick={add}>Add</Button>
+                  <Button size="sm" variant="outline" onClick={() => setAdding(false)}>Done</Button>
+                </div>
+                {suggestions.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-gray-600">
+                    <span className="min-w-0 flex-1 basis-64">
+                      <Sparkles className="mr-1 inline h-3.5 w-3.5 text-gray-500" />
+                      {suggestions.length} more {suggestions.length === 1 ? 'column looks' : 'columns look'} sensitive by name
+                      ({suggestions.slice(0, 4).map((r) => `${r.table}.${r.column}`).join(', ')}{suggestions.length > 4 ? ', …' : ''}).
+                    </span>
+                    <Button size="sm" variant="outline" loading={saving} onClick={() => save({ columnRules: [...rules, ...suggestions] })}>
+                      Add {suggestions.length === 1 ? 'it' : `all ${suggestions.length}`}
+                    </Button>
+                  </div>
+                )}
+              </div>
+            )
+      )}
+      <label className="flex items-start gap-2 text-sm cursor-pointer">
+        <input className="mt-0.5" type="checkbox" checked={a.mcpMaskPatterns} disabled={saving} onChange={(e) => save({ maskPatterns: e.target.checked })} />
+        <span>
+          Also star anything that looks like an e-mail address or a token
+          <span className="block text-xs text-gray-500">In every column, whatever the statement: catches what the rules above miss.</span>
+        </span>
+      </label>
+    </div>
+  )
+}
+
 /** The access's MCP endpoint, for an AI agent: on/off, its token, MCP only, and its row limit */
 function AiAccess({ a }: { a: DbAccess }) {
   const qc = useQueryClient()
@@ -408,7 +518,8 @@ function AiAccess({ a }: { a: DbAccess }) {
     mutationFn: (data: Parameters<typeof dbAccessApi.setMcp>[1]) => dbAccessApi.setMcp(a.id, data),
     onSuccess: (r, data) => {
       qc.invalidateQueries({ queryKey: ['db-access'] })
-      setToken(r.data.data.token)
+      // A token just made stays on screen while other settings are saved: it is shown only once
+      if (r.data.data.token || data.enabled === false) setToken(r.data.data.token)
       if (data.enabled === false) toast.success('AI access turned off; its token no longer works')
       else if (r.data.data.token) toast.success('New token made: copy it now')
       else toast.success('Saved')
@@ -459,6 +570,7 @@ function AiAccess({ a }: { a: DbAccess }) {
                 }} />
             </label>
           </div>
+          <SensitiveColumns a={a} saving={set.isPending} save={(data) => set.mutate(data)} />
           {token ? (
             <div className="space-y-2">
               <p className="text-xs text-amber-700">Copy the token now: DbBackup does not keep it and won&apos;t show it again.</p>

@@ -130,6 +130,13 @@ export const dbAccessMcpSchema = z.object({
   mcpOnly: z.boolean().optional(),
   rowLimit: z.number().int().min(1).max(5000).optional(),
   regenerate: z.boolean().optional(),
+  /** Columns the AI may not read in full; `table` may be `*` (see mcp-mask.ts). Replaces the list */
+  columnRules: z.array(z.object({
+    table: z.string().trim().min(1).max(64),
+    column: z.string().trim().min(1).max(64),
+    mode: z.enum(['MASK', 'HIDE']),
+  })).max(200).optional(),
+  maskPatterns: z.boolean().optional(),
 });
 
 // Schedule schemas
