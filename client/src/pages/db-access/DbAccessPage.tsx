@@ -19,6 +19,7 @@ import { toast } from '../../store/toast.store'
 import { formatBytes, formatDate, getApiErrorMessage } from '../../lib/utils'
 import { useNow } from '../../hooks/useNow'
 import { ConnectAgentHelper } from '../../components/mcp/ConnectAgentHelper'
+import { sensitiveColumn } from './sensitiveColumns'
 
 type Preset = 'read' | 'write' | 'full' | 'custom'
 
@@ -399,10 +400,6 @@ function Sessions({ access }: { access: DbAccess }) {
   )
 }
 
-/** Column names that usually hold a secret (hidden) or something personal (starred), for the suggestions */
-const SECRET_COLUMN = /(password|passwd|secret|token|api_?key|private_?key|credential)/i
-const PERSONAL_COLUMN = /(e_?mail|phone|mobile|first_?name|last_?name|full_?name|address|birth|iban)/i
-
 const MODE_OPTIONS: { label: string; value: ColumnMode }[] = [
   { label: 'Starred (ham***)', value: 'MASK' },
   { label: 'Hidden (cannot be used)', value: 'HIDE' },
@@ -430,8 +427,8 @@ function SensitiveColumns({ a, saving, save }: {
   const tables = Object.keys(columns)
   const taken = new Set(rules.map(ruleKey))
   const suggestions: ColumnRule[] = tables.flatMap((t) => columns[t]
-    .filter((c) => !taken.has(ruleKey({ table: t, column: c })) && (SECRET_COLUMN.test(c) || PERSONAL_COLUMN.test(c)))
-    .map((c) => ({ table: t, column: c, mode: SECRET_COLUMN.test(c) ? 'HIDE' as const : 'MASK' as const })))
+    .filter((c) => !taken.has(ruleKey({ table: t, column: c })))
+    .flatMap((c) => { const mode = sensitiveColumn(c); return mode ? [{ table: t, column: c, mode }] : [] }))
   const add = () => {
     if (!table || !column) return
     save({ columnRules: [...rules.filter((r) => ruleKey(r) !== ruleKey({ table, column })), { table, column, mode }] })
