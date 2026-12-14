@@ -6,6 +6,7 @@ import { mcpAccessPool } from '../services/db-gateway/gateway.service';
 import {
   MCP_DB_TOOLS, McpToolError, answerText, hashAccessMcpKey, toolSql, type McpAccess,
 } from '../services/db-gateway/mcp-access.service';
+import { describeRules, parseColumnRules } from '../services/db-gateway/mcp-mask';
 import { JsonRpcRequest, PROTOCOL_VERSION, bearerToken, mcpLimiter, rpcError, rpcResult } from './mcp.routes';
 
 /**
@@ -27,7 +28,11 @@ async function authenticate(header: string | undefined): Promise<AuthedAccess | 
   });
   // Turned off, expired and the like are answered by the gateway's own login, with its own reason
   if (!a || !a.mcpEnabled || a.user.isActive !== true) return null;
-  return { id: a.id, name: a.name, userId: a.userId, username: a.username, database: a.database, rowLimit: a.mcpRowLimit };
+  const rules = parseColumnRules(a.mcpColumnRules);
+  return {
+    id: a.id, name: a.name, userId: a.userId, username: a.username, database: a.database, rowLimit: a.mcpRowLimit,
+    ...(rules.length || a.mcpMaskPatterns ? { mask: { rules, patterns: a.mcpMaskPatterns } } : {}),
+  };
 }
 
 export const dbAccessMcpRouter = Router();
@@ -63,7 +68,8 @@ dbAccessMcpRouter.post('/', mcpLimiter, async (req, res: Response) => {
           instructions:
             `SQL access to the MySQL/MariaDB database "${access.database}" through DbBackup, as the access "${access.name}". `
             + `Only what this access is allowed to see and do works; everything run is logged. `
-            + `At most ${access.rowLimit} rows come back per query: use WHERE and LIMIT.`,
+            + `At most ${access.rowLimit} rows come back per query: use WHERE and LIMIT.`
+            + (access.mask ? ` ${describeRules(access.mask)}` : ''),
         }));
         return;
       case 'ping':

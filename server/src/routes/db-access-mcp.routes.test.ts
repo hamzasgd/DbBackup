@@ -73,6 +73,27 @@ describe('/mcp/db', () => {
     expect(logAudit).toHaveBeenCalledWith('u1', 'MCP_DB_CALL', 'db_access', expect.objectContaining({ tool: 'run_query', ok: true }), expect.anything(), expect.anything());
   });
 
+  it('gives the access\'s column rules to the query, and tells the AI of them', async () => {
+    findUnique.mockResolvedValue(row({
+      mcpColumnRules: [{ table: 'customers', column: 'email', mode: 'MASK' }, { table: 'shops', column: 'access_token', mode: 'HIDE' }],
+      mcpMaskPatterns: true,
+    }));
+    const init = await post({ jsonrpc: '2.0', id: 1, method: 'initialize' });
+    expect(init.json.result.instructions).toMatch(/may not name at all: shops\.access_token\..*come back starred.*customers\.email/s);
+    run.mockResolvedValue({ kind: 'rows', columns: ['email'], rows: [['ham***@c***.com']], returned: 1, total: 1, cut: null, masked: ['email'] });
+    const r = await post(call('run_query', { sql: 'SELECT email FROM customers' }));
+    expect(JSON.parse(r.json.result.content![0].text).note).toMatch(/The values of email are starred or hidden/);
+    expect(run.mock.calls[0][0]).toMatchObject({
+      mask: { rules: [{ table: 'customers', column: 'email', mode: 'MASK' }, { table: 'shops', column: 'access_token', mode: 'HIDE' }], patterns: true },
+    });
+  });
+
+  it('gives no rules for an access without any', async () => {
+    run.mockResolvedValue({ kind: 'rows', columns: ['id'], rows: [[1]], returned: 1, total: 1, cut: null });
+    await post(call('run_query', { sql: 'SELECT 1' }));
+    expect(run.mock.calls[0][0]).not.toHaveProperty('mask');
+  });
+
   it('quotes a table name for describe_table', async () => {
     run.mockResolvedValue({ kind: 'rows', columns: [], rows: [], returned: 0, total: 0, cut: null });
     await post(call('describe_table', { table: 'or`ders' }));

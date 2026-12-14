@@ -1,5 +1,5 @@
 import { Response, NextFunction } from 'express';
-import type { DbAccess } from '@prisma/client';
+import type { DbAccess, Prisma } from '@prisma/client';
 import { prisma } from '../config/database';
 import { AppError } from '../middleware/errorHandler';
 import { logger } from '../config/logger';
@@ -9,13 +9,14 @@ import { encrypt } from '../services/crypto.service';
 import { toEngineConfig } from '../services/engines/connection-config';
 import { passwordHashes, randomPassword, shellQuote } from '../services/db-gateway/protocol';
 import {
-  PRESETS, ProvisionError, createBackendUser, dropBackendUser, listTables, normalizePrivileges, onlyReads,
+  PRESETS, ProvisionError, createBackendUser, dropBackendUser, listColumns, listTables, normalizePrivileges, onlyReads,
   wantedBackendState, DATABASE_PRIVILEGES, TABLE_PRIVILEGES,
 } from '../services/db-gateway/provision';
 import {
   activeSessionCount, closeAccessSessions, closeGatewaySession, gatewayConfig, gatewayTrust, getGatewayStatus, mcpAccessPool, syncBackendUser,
 } from '../services/db-gateway/gateway.service';
 import { generateAccessMcpKey } from '../services/db-gateway/mcp-access.service';
+import { normalizeColumnRules, parseColumnRules, type ColumnRule } from '../services/db-gateway/mcp-mask';
 
 const SUPPORTED = new Set(['MYSQL', 'MARIADB']);
 
@@ -38,6 +39,8 @@ const view = (a: DbAccess & { connection?: { name: string; type: string } | null
   mcpOnly: a.mcpOnly,
   mcpRowLimit: a.mcpRowLimit,
   mcpKeyPrefix: a.mcpKeyPrefix,
+  mcpColumnRules: parseColumnRules(a.mcpColumnRules),
+  mcpMaskPatterns: a.mcpMaskPatterns,
 });
 
 /** The name the gateway's root certificate is downloaded as, and that the generated command refers to */
@@ -307,7 +310,11 @@ export async function resetAccessPassword(req: AuthRequest, res: Response, next:
 export async function setAccessMcp(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
   try {
     const a = await ownAccess(req);
-    const body = req.body as { enabled?: boolean; mcpOnly?: boolean; rowLimit?: number; regenerate?: boolean };
+    const body = req.body as {
+      enabled?: boolean; mcpOnly?: boolean; rowLimit?: number; regenerate?: boolean;
+      columnRules?: ColumnRule[]; maskPatterns?: boolean;
+    };
+    const columnRules = body.columnRules ? normalizeColumnRules(body.columnRules) : undefined;
     const enabled = body.enabled ?? a.mcpEnabled;
     // Only through MCP, with MCP off, would leave no way in at all
     const mcpOnly = enabled ? (body.mcpOnly ?? a.mcpOnly) : false;
@@ -319,6 +326,8 @@ export async function setAccessMcp(req: AuthRequest, res: Response, next: NextFu
         mcpEnabled: enabled,
         mcpOnly,
         mcpRowLimit: body.rowLimit ?? a.mcpRowLimit,
+        ...(columnRules ? { mcpColumnRules: columnRules as unknown as Prisma.InputJsonValue } : {}),
+        ...(body.maskPatterns !== undefined ? { mcpMaskPatterns: body.maskPatterns } : {}),
         ...(key ? { mcpKeyHash: key.hash, mcpKeyPrefix: key.prefix } : {}),
         ...(!enabled ? { mcpKeyHash: null, mcpKeyPrefix: null } : {}),
       },
@@ -329,9 +338,24 @@ export async function setAccessMcp(req: AuthRequest, res: Response, next: NextFu
     // Password sessions end at once when the access becomes MCP only
     if (mcpOnly && !a.mcpOnly) closeAccessSessions(a.id, 'This access can now only be used through MCP');
     await logAuditReq(req, req.user!.userId, 'UPDATE', 'db_access', {
-      id: a.id, username: a.username, mcp: { enabled, mcpOnly, rowLimit: updated.mcpRowLimit, newToken },
+      id: a.id, username: a.username,
+      mcp: {
+        enabled, mcpOnly, rowLimit: updated.mcpRowLimit, newToken,
+        ...(columnRules ? { columnRules } : {}),
+        ...(body.maskPatterns !== undefined ? { maskPatterns: body.maskPatterns } : {}),
+      },
     });
     res.json({ success: true, data: { access: view(updated), token: key?.raw ?? null } });
+  } catch (err) { next(err); }
+}
+
+/** The columns of the tables an access covers, for choosing which ones AI access hides or stars */
+export async function listAccessColumns(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const a = await ownAccess(req);
+    const config = await toEngineConfig(a.connection);
+    const columns = await listColumns(config, a.database, a.tables).catch(provisionFailed);
+    res.json({ success: true, data: { columns } });
   } catch (err) { next(err); }
 }
 
