@@ -7,7 +7,8 @@
 <p align="center">
   <strong>The agent-ready, self-hosted database backup platform.</strong><br/>
   Back up, restore and migrate MySQL, MariaDB and PostgreSQL (plus MongoDB and Redis backups) — over SSH tunnels, encrypted at rest,<br/>
-  monitored around the clock — and drive it all from your AI agent via built-in MCP.
+  monitored around the clock — and drive it all from your AI agent via built-in MCP.<br/>
+  Watched over by <strong>Disky</strong>, the mascot whose mood follows your backups.
 </p>
 
 <p align="center">
@@ -31,21 +32,6 @@
 <p align="center">
   <img src="docs/screenshots/dashboard-playful.png" width="900" alt="DbBackup overview in the Playful theme: Disky the mascot, and a jar per database that empties as its last backup ages" />
 </p>
-
----
-
-## ⚠️ USE AT YOUR OWN RISK — NO WARRANTY, NO RESPONSIBILITY
-
-> **This software is provided "AS IS" without warranty of any kind.** The authors are **NOT responsible — under any circumstances — for any data loss, data corruption, data leakage, failed backups, failed restores, broken databases, downtime, lost profits, or any other damage** arising from the use of this software. This includes situations involving the software's security features — see [TERMS_OF_SERVICE.md](TERMS_OF_SERVICE.md) (you accept these terms by using the software).
->
-> **You are the operator.** DbBackup is self-hosted software that *you* deploy and manage. Before trusting it with production data:
-> - **Never rely on it as your only backup** — keep an independent backup strategy.
-> - **Verify backups and test restores** regularly (a backup you haven't restored is not a backup).
-> - **Secure your own infrastructure** — server, encryption keys, and third-party accounts are your responsibility.
->
-> The project takes security seriously (see [SECURITY.md](SECURITY.md)) — but security features **reduce** risk, they do **not** guarantee outcomes, and they create **no liability** for the authors. See the [LICENSE](LICENSE) for the full MIT disclaimer.
->
-> 📄 Legal: [Terms of Service](TERMS_OF_SERVICE.md) · [Security Policy & vulnerability reporting](SECURITY.md) · [Incident response runbook](INCIDENT_RESPONSE.md) · [License](LICENSE)
 
 ---
 
@@ -802,3 +788,18 @@ Both services include health checks and persistent Docker volumes.
 ## 📄 License
 
 This project is licensed under the [MIT License](LICENSE).
+
+---
+
+## ⚠️ USE AT YOUR OWN RISK — NO WARRANTY, NO RESPONSIBILITY
+
+> **This software is provided "AS IS" without warranty of any kind.** The authors are **NOT responsible — under any circumstances — for any data loss, data corruption, data leakage, failed backups, failed restores, broken databases, downtime, lost profits, or any other damage** arising from the use of this software. This includes situations involving the software's security features — see [TERMS_OF_SERVICE.md](TERMS_OF_SERVICE.md) (you accept these terms by using the software).
+>
+> **You are the operator.** DbBackup is self-hosted software that *you* deploy and manage. Before trusting it with production data:
+> - **Never rely on it as your only backup** — keep an independent backup strategy.
+> - **Verify backups and test restores** regularly (a backup you haven't restored is not a backup).
+> - **Secure your own infrastructure** — server, encryption keys, and third-party accounts are your responsibility.
+>
+> The project takes security seriously (see [SECURITY.md](SECURITY.md)) — but security features **reduce** risk, they do **not** guarantee outcomes, and they create **no liability** for the authors. See the [LICENSE](LICENSE) for the full MIT disclaimer.
+>
+> 📄 Legal: [Terms of Service](TERMS_OF_SERVICE.md) · [Security Policy & vulnerability reporting](SECURITY.md) · [Incident response runbook](INCIDENT_RESPONSE.md) · [License](LICENSE)
