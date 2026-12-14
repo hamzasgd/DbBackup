@@ -5,11 +5,12 @@
  * gives the access the whole column.
  *
  * - HIDE: the column cannot be used. A statement that names it is refused, and its values come back as "[hidden]".
- * - MASK: the column can be used (WHERE email = ...), and its values come back starred: "ham***@c***.com".
+ * - MASK: the column can be selected on its own, and its values come back starred: "ham***@c***.com". A row can
+ *   be looked up by the whole value (WHERE email = '...'). Any other use is refused (see mcp-statement.ts): a
+ *   function would hand the value over in another shape, and LIKE would find it out a letter at a time.
  *
- * MASK is not a wall: a column that can be filtered on can be found out a letter at a time (LIKE 'a%'), and
- * HIDE is only as good as the statement check (a column reached without its name, through a view or a renamed
- * derived table, is caught by the patterns or not at all). For a wall, give the access no right on the column.
+ * Neither sees through a view or stored routine that already reads the column under another name: there only the
+ * patterns can catch a value. For a wall, give the access no right on the column.
  */
 
 export type ColumnMode = 'MASK' | 'HIDE';
@@ -172,7 +173,10 @@ export function describeRules(config: MaskConfig | undefined): string {
   const masked = list('MASK');
   return [
     hidden ? `Hidden columns, which a statement may not name at all: ${hidden}.` : '',
-    masked ? `Columns whose values come back starred (they can still be filtered on, e.g. WHERE email = '...'; work with the row's id): ${masked}.` : '',
+    masked ? `Columns whose values come back starred: ${masked}. Select them on their own (SELECT email) or look a row up by a whole value `
+      + "(WHERE email = '...', IN (...), IS NULL), and work with the row's id. Any other use is refused: inside a function or expression, "
+      + 'with LIKE, REGEXP, < or >, in ORDER BY, GROUP BY or a join, and in a subquery, CTE or UNION.' : '',
+    config.rules.length ? 'Because of these rules every statement is checked before it runs: write one plain statement, and in a subquery name the columns instead of *.' : '',
     config.patterns ? 'Anything in an answer that looks like an e-mail address or a token is starred too.' : '',
   ].filter(Boolean).join(' ');
 }
