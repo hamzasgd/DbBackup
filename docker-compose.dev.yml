@@ -1,0 +1,44 @@
+# ─── Development: only what the app needs around it ────────────────────────
+# PostgreSQL and Redis for running the app from source (`npm run dev`).
+# Usage:  docker compose -f docker-compose.dev.yml up -d
+#
+# Both listen on this machine only (127.0.0.1), and the password below is a
+# known one: never use this file for a deployment. For that, see docker-compose.yml.
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: dbbackup_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: dbbackup
+      POSTGRES_PASSWORD: dbbackup_secret
+      POSTGRES_DB: dbbackup
+    ports:
+      # 5433, so that it does not clash with a PostgreSQL already on 5432
+      - '127.0.0.1:5433:5432'
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U dbbackup']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: dbbackup_redis
+    restart: unless-stopped
+    ports:
+      - '127.0.0.1:6379:6379'
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  postgres_data:
+  redis_data:
