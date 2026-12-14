@@ -28,6 +28,10 @@
   <img src="https://img.shields.io/badge/Vite-8-646CFF?logo=vite&logoColor=white" />
 </p>
 
+<p align="center">
+  <img src="docs/screenshots/dashboard-playful.png" width="900" alt="DbBackup overview in the Playful theme: Disky the mascot, and a jar per database that empties as its last backup ages" />
+</p>
+
 ---
 
 ## ⚠️ USE AT YOUR OWN RISK — NO WARRANTY, NO RESPONSIBILITY
@@ -51,7 +55,9 @@
 
 - **Model Context Protocol server** at `/mcp` (Streamable HTTP, JSON-RPC 2.0) — connect Claude Desktop, Claude Code, Cursor, Windsurf, VS Code, Cline, Zed, Goose, ZCode, Kiro, Codex CLI, Gemini CLI or Trae
 - **Scoped API keys** (`dbbk_mcp_…`, SHA-256-hashed at rest, shown once, instant revocation, optional expiry): **read ⊂ write ⊂ admin**, enforced per tool
-- **Agent tools**: list connections, test connectivity, list/get backups, trigger backups, verify, heartbeat status, storage usage, activity log, delete (admin) — restore deliberately not exposed
+- **Agent tools**: list connections, test connectivity, list/get backups, trigger backups, verify, heartbeat status, monitor status, storage usage, activity log, delete (admin) — restore deliberately not exposed
+- **AI access to a database** (MySQL/MariaDB) — Turn on AI access for a single [database access](#database-access-gateway) and an agent can query that database at `/mcp/db` with three tools: `list_tables`, `describe_table` and `run_query`. It runs as that access's own database user, so the rights, end date, connection limit and query log you set for the access apply to the AI as well. Answers are capped (500 rows by default, 30 s per query, one statement at a time)
+- **Hide or star sensitive columns for AI** — Per column, an AI session gets the value **starred** (`ham***@c***.com`, still usable in a filter) or the column is **hidden** (a statement that names it is refused before it reaches the database). Optionally, anything in an answer that looks like an e-mail address or a token is starred too
 - **Backups started by a key without the admin scope** count toward "keep last N" only among themselves: such a key cannot push your own backups out of the window. Calls you approve, and admin keys, rotate with your backups as before
 - **Every call audited** (key, tool, outcome, duration, IP) with live usage tracking; ready-made per-agent config snippets with copy buttons in Settings → AI/MCP
 - Rate-limited endpoint (120 req/min)
@@ -82,9 +88,20 @@
 ### Monitoring & Alerts
 
 - **DB Heartbeat** — Per-connection `SELECT 1` health checks every 5 minutes (SSH-tunnel aware) with uptime %, latency, 7-day history, and **down/recovery alerts**
+- **Monitors** — On each heartbeat, DbBackup reads a set of numbers from every connection, rates each one OK / warning / critical against thresholds you can change, keeps 30 days of history with a chart, and alerts you when a level changes (with a reminder every 24 hours while critical):
+  - **Load**: connections in use (and who holds them), long-running queries, response time, open files
+  - **Database health**: lock waits, deadlocks, slow queries, reads from disk, replication lag, database growth with a "full in N days" estimate
+  - **PostgreSQL**: idle in transaction, transaction ID age (wraparound), dead rows. **MongoDB**: connections and WiredTiger cache. **Redis**: memory against `maxmemory`
+  - **Backups**: a backup much smaller or larger than the last one, or one that took much longer than usual
+  - **Access and security**: failed logins at the gateway, refused statements, AI (MCP) calls that fail, accesses at their connection limit or about to expire
+  - A **Monitors** page leads with a verdict and lists problems worst first; a missing privilege shows as "unknown" with what to grant
+
+  ![The Monitors page: a verdict, then the checks that need a look, worst first](docs/screenshots/monitors.png)
+
+- **Alerts bubble** — Unread problems, warnings and notable news in one corner of every page
 - **Storage Threshold Alerts** — Email/Slack when local disk, Google Drive quota, or your S3 budget crosses a threshold (default 80%); live usage bars on the Storage page
 - **Login Alerts** — Email/Slack on every sign-in and wrong-password attempt (device + IP)
-- **Activity Logs** — Complete audit trail of every action: logins, connections, backups, restores, storage changes, passkeys, sessions — with IP and device
+- **Activity Logs** — Complete audit trail of every action: logins, connections, backups, restores, storage changes, passkeys, sessions — with IP and device, shown as a timeline in plain sentences with category and problem filters
 - **Real-Time Progress** — SSE for live backup/restore/migration progress
 - **Backup Verification** — SHA-256 integrity checks with one-click verify
 
@@ -107,6 +124,17 @@
 - **Slack Notifications** — Webhook alerts for all of the above
 
 ### UI/UX
+
+- **Three themes** — Pick one under Settings → Appearance (remembered per browser); every page, dialog and the sign-in screens follow it:
+  - **Playful** (default): clay surfaces, a floating navigation island, and a jar per database that empties as its last backup ages and fills while a backup runs
+  - **Dark premium**: glass tiles, a top bar with a bottom dock, a Cmd/Ctrl+K palette for pages and connections, a coverage ring and a live countdown
+  - **Rangeen**: coloured folder tabs, heavy outlines with hard shadows, a ticker and a ticket per database
+- **Disky, the mascot** (Playful) — Its mood follows your backups: alarmed when a database is unreachable, dizzy after a failed backup, working while one runs, cheering when one lands, asleep at night. Dress it up with colours, hats and glasses; optional sounds are off until you switch them on
+- **Failure-free streak** — How long since a backup last failed, and how many have completed in a row
+
+| Dark premium | Rangeen |
+|---|---|
+| ![DbBackup overview in the Dark premium theme](docs/screenshots/dashboard-dark-premium.png) | ![DbBackup overview in the Rangeen theme](docs/screenshots/dashboard-rangeen.png) |
 
 - **Responsive Dashboard** — Mobile-friendly layout with collapsible sidebar
 - **Loading Skeletons** — Smooth loading states across all pages
@@ -473,7 +501,8 @@ database, like a small [Teleport](https://goteleport.com/docs/enroll-resources/d
 - The text of every query and prepared statement they send is logged with the session (who, from
   where, which client), read in the character set the session uses, with the values sent for a
   prepared statement (as bytes), the commands that change the session, and the database a login
-  picks. Long leading comments are left out, so that they cannot hide the statement. The log is
+  picks. How the database answered each statement is logged too (OK, or the error code and
+  message). Long leading comments are left out, so that they cannot hide the statement. The log is
   kept `DB_GATEWAY_LOG_DAYS` days and up to `DB_GATEWAY_LOG_MAX_MB` (1000 MB): past that, its
   oldest statements go.
 - Turning an access off, changing its rights, a new password or its end date ends its open
@@ -535,6 +564,38 @@ the connection's SSH tunnel, or over SSL with the connection's CA set. Over a pl
 over SSL without a CA, anyone on the way could answer in the database's place and read the
 password, so there the login is refused. Set the CA or use the tunnel, or, on a network you know is
 private, set `DB_GATEWAY_TRUST_PRIVATE_NETWORK=true`.
+
+#### AI access (MCP) for an access
+
+Each access can turn on **AI access**: a token that works for that access only, at `POST /mcp/db`,
+with three tools (`list_tables`, `describe_table`, `run_query`). The page shows setup snippets for
+the common AI agents.
+
+- Queries go through the gateway as the access, so they get the same database user and rights, the
+  gateway's own checks, the connection limit, the end date and the query log. Sessions are marked
+  **AI (MCP)**, and every tool call is audited.
+- `run_query` runs the SQL the agent sends, as given. What limits it is the access's rights: give
+  an AI access read-only rights unless it is meant to write.
+- **Only through MCP** refuses password logins for the access.
+- Each answer holds at most the access's row limit (500 by default) and about 1 MB, with long
+  values cut. A query may take 30 seconds, and one statement runs at a time.
+- The token is shown once and stored as a SHA-256 hash. A new token, turning AI access off, or
+  switching to MCP only closes the affected sessions.
+
+**Column rules** keep an access's AI sessions from reading personal data and secrets in full. Per
+column:
+
+- **Starred**: the value comes back as `ham***@c***.com`. It can still be filtered on.
+- **Hidden**: a statement that names the column is refused before it reaches the database, and
+  `SELECT *` answers `[hidden]` for it.
+
+The rule follows the table and column the database names for each answer column, so an alias, a
+join or `SELECT *` changes nothing. Optionally, anything in an answer that looks like an e-mail
+address or a token is starred as well.
+
+Column rules are applied by the MCP endpoint only. The database user's rights are unchanged, so a
+login with the access's password still reads those columns in full: turn on **Only through MCP**
+when the access is meant for an AI alone.
 
 ### Storage quotas & connection limits
 
@@ -651,6 +712,11 @@ An env file always holds *some* plaintext bootstrap secrets — that's unavoidab
 | `GET` | `/api/storage/usage` | Local / Drive / S3 usage vs threshold |
 | `GET` | `/api/audit` | Activity log (filter by action / resource / date) |
 | `GET` | `/api/connections/:id/heartbeat` | Heartbeat status, uptime %, history |
+| `GET` | `/api/monitors` | All monitors with their current level |
+| `GET` | `/api/monitors/connection/:connectionId` | Monitors of one connection |
+| `PUT` | `/api/monitors/connection/:connectionId/:kind` | Turn a monitor on or off, change its thresholds |
+| `POST` | `/api/monitors/connection/:connectionId/check` | Check a connection's monitors now |
+| `GET` | `/api/monitors/:id/history` | A monitor's history |
 
 ---
 
