@@ -18,7 +18,7 @@ export type SchemaNoteKind =
   | 'COLUMN_DIFFERS' | 'COLUMN_ONLY_ON_TARGET'
   | 'INDEX_DIFFERS' | 'INDEX_ONLY_ON_TARGET'
   | 'FOREIGN_KEY_DIFFERS' | 'FOREIGN_KEY_ONLY_ON_TARGET'
-  | 'PRIMARY_KEY_DIFFERS' | 'TABLE_ONLY_ON_TARGET';
+  | 'PRIMARY_KEY_DIFFERS' | 'TABLE_ONLY_ON_TARGET' | 'NAME_NOT_SUPPORTED';
 
 /** Something the target lacks; safe to add */
 export interface SchemaChange {
@@ -199,6 +199,16 @@ export async function compareMysqlSchema(src: mysql2.Connection, dst: mysql2.Con
   const matched = new Set<string>();
   for (const table of sourceTables) {
     const s = a.get(table)!;
+    // The definitions below are single lines of SHOW CREATE TABLE. A name with a line break in it would
+    // put text of the source's choosing at the start of a line, so such a table is reported, never changed.
+    const odd = [table, ...s.columns.map((c) => c.name), ...[...s.indexes.values()].map((x) => x.name), ...[...s.foreignKeys.values()].map((x) => x.name)]
+      .find((n) => /[\r\n]/.test(n));
+    if (odd !== undefined) {
+      const targetName = matchTargetTable(table, dstNames);
+      if (targetName) matched.add(targetName);
+      notes.push({ kind: 'NAME_NOT_SUPPORTED', table, name: odd.replace(/[\r\n]+/g, ' '), source: 'a name with a line break in it: the schema of this table is not compared or changed' });
+      continue;
+    }
     const targetName = matchTargetTable(table, dstNames);
     if (!targetName) {
       // FKs inside the definition may point at tables created later: applied with foreign_key_checks = 0
@@ -312,30 +322,68 @@ export async function compareMysqlSchema(src: mysql2.Connection, dst: mysql2.Con
  * dropped or modified. Changes to the same table go in one ALTER where
  * possible, so a big table is rebuilt or scanned once.
  */
+/** How the target reads quotes (from its sql_mode): decides where a string ends */
+export interface SqlQuoting {
+  /** NO_BACKSLASH_ESCAPES: a backslash in a string is an ordinary character */
+  noBackslashEscapes?: boolean;
+  /** ANSI_QUOTES: "..." is a name, not a string */
+  ansiQuotes?: boolean;
+}
+
+export function quotingOf(sqlMode: unknown): SqlQuoting {
+  const modes = String(sqlMode ?? '').toUpperCase().split(',').map((m) => m.trim());
+  return { noBackslashEscapes: modes.includes('NO_BACKSLASH_ESCAPES'), ansiQuotes: modes.includes('ANSI_QUOTES') || modes.includes('ANSI') };
+}
+
+/** The only comments a definition from SHOW CREATE TABLE has outside its strings */
+const VERSION_COMMENT = /^\/\*!\d{5} (?:INVISIBLE|NOT ENFORCED) \*\//;
+
 /**
  * The last line of defence for "no data loss": only CREATE TABLE IF NOT EXISTS
  * and ALTER TABLE ... ADD ... (every clause an ADD) may run on the target.
  * Anything else is refused before it reaches the server.
+ *
+ * The clauses are told apart the way the target reads the statement: strings
+ * with its escapes (`quoting`), and no comment outside a string, since text in
+ * a comment is where a quote would hide the clauses after it from this check.
  */
-export function assertAdditive(sql: string): void {
+export function assertAdditive(sql: string, quoting: SqlQuoting = {}): void {
   if (/^CREATE TABLE IF NOT EXISTS `/.test(sql)) return;
+  const refuse = (): never => { throw new Error(`Refused a schema statement that is not purely additive: ${sql.slice(0, 200)}`); };
   const m = sql.match(/^ALTER TABLE `(?:[^`]|``)+` ([\s\S]+)$/);
-  if (m) {
-    // Split on top-level commas only (definitions contain commas inside parentheses and quotes)
-    const clauses: string[] = [];
-    let depth = 0; let quote: string | null = null; let cur = '';
-    for (const ch of m[1]) {
-      if (quote) { if (ch === quote) quote = null; cur += ch; continue; }
-      if (ch === "'" || ch === '"' || ch === '`') { quote = ch; cur += ch; continue; }
-      if (ch === '(') depth++;
-      if (ch === ')') depth--;
-      if (ch === ',' && depth === 0) { clauses.push(cur.trim()); cur = ''; continue; }
+  if (!m) return refuse();
+  // Split on top-level commas only (definitions contain commas inside parentheses and quotes)
+  const text = m[1];
+  const clauses: string[] = [];
+  let depth = 0; let quote: string | null = null; let cur = '';
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quote) {
+      const isString = quote === "'" || (quote === '"' && !quoting.ansiQuotes);
+      if (ch === '\\' && isString && !quoting.noBackslashEscapes) { cur += ch + (text[i + 1] ?? ''); i++; continue; }
+      // A doubled quote closes and opens again: the same result
+      if (ch === quote) quote = null;
       cur += ch;
+      continue;
     }
-    clauses.push(cur.trim());
-    if (clauses.every((c) => /^ADD /.test(c))) return;
+    if (ch === "'" || ch === '"' || ch === '`') { quote = ch; cur += ch; continue; }
+    if (ch === '/' && text[i + 1] === '*') {
+      const allowed = VERSION_COMMENT.exec(text.slice(i))?.[0];
+      if (!allowed) return refuse();
+      cur += allowed;
+      i += allowed.length - 1;
+      continue;
+    }
+    if (ch === '#' || ch === '\\' || ch === ';' || (ch === '-' && text[i + 1] === '-')) return refuse();
+    if (ch === '(') depth++;
+    if (ch === ')' && --depth < 0) return refuse();
+    if (ch === ',' && depth === 0) { clauses.push(cur.trim()); cur = ''; continue; }
+    cur += ch;
   }
-  throw new Error(`Refused a schema statement that is not purely additive: ${sql.slice(0, 200)}`);
+  // A quote or parenthesis left open: the server would not read it as this check did
+  if (quote || depth !== 0) return refuse();
+  clauses.push(cur.trim());
+  if (!clauses.every((c) => /^ADD /.test(c))) refuse();
 }
 
 /**
@@ -360,11 +408,13 @@ export async function applyMysqlSchema(
   checkStop?: () => void,
 ): Promise<SchemaChange[]> {
   await dst.query('SET SESSION foreign_key_checks = 0');
+  const [modeRows] = await dst.query('SELECT @@SESSION.sql_mode AS m');
+  const quoting = quotingOf((modeRows as { m?: unknown }[])[0]?.m);
   const done: SchemaChange[] = [];
   const run = async (sql: string, items: SchemaChange[]) => {
     checkStop?.();
     try {
-      assertAdditive(sql);
+      assertAdditive(sql, quoting);
       await dst.query(sql);
       for (const c of items) c.status = 'APPLIED';
     } catch (err) {

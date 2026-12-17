@@ -71,6 +71,7 @@ const NOTE_LABEL: Record<string, string> = {
   FOREIGN_KEY_ONLY_ON_TARGET: 'foreign key only on the target',
   PRIMARY_KEY_DIFFERS: 'primary key differs',
   TABLE_ONLY_ON_TARGET: 'table only on the target',
+  NAME_NOT_SUPPORTED: 'not compared',
 }
 
 /** Schema differences of a run: additions (applied when syncing) and what is only reported. */
