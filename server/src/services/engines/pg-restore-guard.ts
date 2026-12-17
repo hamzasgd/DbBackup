@@ -23,7 +23,9 @@ import { guardHelpersSql } from './pg-restore-guard.sql';
  * ALTER ... OWNER TO, a missing role or a truncated file leaves the database as it
  * was, instead of leaving objects owned by the restore login. Large-object
  * BEGIN / COMMIT pairs in the script are dropped; other transaction control,
- * SET ROLE / SESSION AUTHORIZATION and psql backslash commands are refused.
+ * SET ROLE / SESSION AUTHORIZATION and psql backslash commands are refused. So is
+ * a plain string where a backslash stands right before a quote: where it ends
+ * depends on standard_conforming_strings, which the backup itself can turn off.
  *
  * To find statement boundaries exactly where psql does (a function body can hold
  * text that looks like COPY), it lexes the script the way psql does: quotes,
@@ -212,6 +214,19 @@ export class PgRestoreGuard extends Transform {
         while (j < n) {
           const c = line[j];
           if (c === '\\' && this.st === 'equote') { j += 2; continue; }
+          if (c === '\\') {
+            // psql reads a plain string by the server's standard_conforming_strings: with it off a
+            // backslash escapes the quote after it, with it on it does not. The setting can be changed
+            // from inside the backup (SET, set_config, ALTER DATABASE ... SET), so a quote that the two
+            // readings place differently is refused: everything else reads the same either way.
+            let k = j;
+            while (line[k] === '\\') k++;
+            if (line[k] === "'" && (k - j) % 2 === 1) {
+              throw new Error(`The backup has a string with a backslash right before a quote, which a restore does not run: ${preview(line.slice(i))}`);
+            }
+            j = k;
+            continue;
+          }
           if (c === "'") {
             if (line[j + 1] === "'") { j += 2; continue; }
             j++;
@@ -419,6 +434,12 @@ export class PgRestoreGuard extends Transform {
     if ((word === 'SET' || word === 'RESET') &&
         /^(?:SET|RESET)\s+(?:(?:LOCAL|SESSION)\s+)?(?:ROLE|SESSION\s+AUTHORIZATION)\b/i.test(stmt)) {
       throw new Error(`Unexpected role change in the backup: ${preview(stmt)}`);
+    }
+    // pg_dump writes `SET standard_conforming_strings = on;` and nothing else for this setting
+    if ((word === 'SET' || word === 'RESET') &&
+        /^(?:SET|RESET)\s+(?:(?:LOCAL|SESSION)\s+)?standard_conforming_strings\b/i.test(stmt) &&
+        !/^SET\s+standard_conforming_strings\s*(?:=|\s+TO\s+)\s*'?on'?\s*;$/i.test(stmt)) {
+      throw new Error(`Unexpected change of how strings are read in the backup: ${preview(stmt)}`);
     }
     return null;
   }
