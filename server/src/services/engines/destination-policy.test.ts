@@ -116,7 +116,8 @@ describe('connection destination policy', { timeout: 60_000 }, () => {
         sshEnabled: true, sshHost: 'db.example.test', sshUsername: 'jump', sshPrivateKeyPath: '/root/.ssh/id_ed25519' } } as unknown as AuthRequest;
     await createConnection(req, res, next);
     expect(next.mock.calls[0][0]).toMatchObject({ statusCode: 403, code: 'DESTINATION_REFUSED' });
-    expect(await prisma.connection.count({ where: { userId: other } })).toBe(0);
+    // The one stored above, to read its config, is this account's too: count what the request would have saved
+    expect(await prisma.connection.count({ where: { userId: other, name: 'k' } })).toBe(0);
   });
 
   it('refuses to save such a connection', async () => {
