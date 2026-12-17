@@ -103,6 +103,15 @@ interface Scan {
   list: Node[];
   /** Every item of every select list that is given a name */
   named: Node[];
+  /** Columns the statement itself selects, and those in its WHERE and ON: the database reads no select-list name there */
+  unnamed: Set<Node>;
+}
+
+function columnsIn(node: unknown, into: Set<Node>): void {
+  if (Array.isArray(node)) { for (const n of node) columnsIn(n, into); return; }
+  if (!isNode(node)) return;
+  if (isColumn(node)) into.add(node);
+  for (const v of Object.values(node)) if (v && typeof v === 'object') columnsIn(v, into);
 }
 
 /** Comparisons a starred column may stand in: `col = value`, `col IN (values)`, `col IS [NOT] NULL`, joined by AND, OR, NOT */
@@ -136,6 +145,8 @@ function select(sel: Node, own: boolean, scan: Scan, rules: ColumnRule[]): void 
     if (typeof item.as === 'string') scan.named.push(item);
     const e = columnOf(item.expr);
     if (!e) continue;
+    // An item of the list that is a column is the table's, whatever another item is named
+    if (top) scan.unnamed.add(e);
     if (!isStar(e)) {
       // With COLLATE it is an expression to the database: the answer names no column for it
       if (top && !e.collate) scan.allowed.add(e);
@@ -153,6 +164,8 @@ function select(sel: Node, own: boolean, scan: Scan, rules: ColumnRule[]): void 
   for (const f of from) markComparisons(f.on, scan);
   if (top) {
     scan.list = list;
+    columnsIn(sel.where, scan.unnamed);
+    for (const f of from) columnsIn(f.on, scan.unnamed);
     const by = [
       ...(Array.isArray(sel.orderby) ? sel.orderby : []),
       // (SELECT ...) ORDER BY 2
@@ -223,7 +236,7 @@ function check(sql: string, config: MaskConfig): void {
   if (!CHECKED.has(String(stmt.type))) throw cannotCheck(`is a kind (${String(stmt.type).toUpperCase()}) that cannot be checked`);
 
   const scan: Scan = {
-    columns: [], allowed: new Set(), aliases: [], strings: [], sources: new Map(), tables: new Set(), byPosition: false, list: [], named: [],
+    columns: [], allowed: new Set(), aliases: [], strings: [], sources: new Map(), tables: new Set(), byPosition: false, list: [], named: [], unnamed: new Set(),
   };
   walk(stmt, true, scan, config.rules);
   if (scan.tables.has('column_statistics')) throw statistics();
@@ -235,11 +248,12 @@ function check(sql: string, config: MaskConfig): void {
     const e = columnOf(item.expr);
     const rule = e && !isStar(e) ? starred.find((r) => isRuled(e, r, scan)) : undefined;
     if (rule) given.set(lower(item.as), rule);
-    // `SELECT BINARY email` is read as a column BINARY named email: what stands under a starred column's name is that column
-    const under = starred.find((r) => lower(r.column) === lower(item.as));
-    if (under && !(e && lower(nameOf(e.column)) === lower(under.column))) throw starredUse(under);
+    // `SELECT BINARY email` is read as a column BINARY named email, and is the starred column as an expression
+    const under = e && lower(nameOf(e.column)) === 'binary' ? starred.find((r) => lower(r.column) === lower(item.as)) : undefined;
+    if (under) throw starredUse(under);
   }
   for (const col of scan.columns) {
+    if (scan.unnamed.has(col)) continue;
     const rule = given.get(lower(nameOf(col.column)));
     if (rule && lower(nameOf(col.column)) !== lower(rule.column)) throw starredUse(rule);
   }

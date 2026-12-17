@@ -139,7 +139,7 @@ describe('a starred column under another name', () => {
       'SELECT id, email e FROM customers ORDER BY LEFT(e, 1)',
       'SELECT id, c.email AS e FROM customers c GROUP BY e',
       'SELECT id, email AS `E` FROM customers ORDER BY e DESC',
-      'SELECT email e FROM customers WHERE id IN (SELECT id FROM orders ORDER BY e)',
+      'SELECT id, email e, ROW_NUMBER() OVER (ORDER BY e) FROM customers',
     ]) expect(refused(sql), sql).toMatch(/starred for AI access/);
   });
 
@@ -162,6 +162,9 @@ describe('a starred column under another name', () => {
     for (const sql of [
       'SELECT id, total AS t FROM orders ORDER BY t',
       'SELECT id, email AS e, total AS t FROM customers ORDER BY t',
+      // WHERE reads the table's column, never a name from the select list
+      'SELECT `email` AS id, id AS email FROM customers WHERE id = 1',
+      'SELECT c.email AS id, o.total FROM customers c JOIN orders o ON o.customer_id = c.id AND o.id = 4',
       "SELECT name COLLATE utf8mb4_bin FROM customers WHERE name = 'a'",
     ]) expect(refused(sql), sql).toBeNull();
   });
