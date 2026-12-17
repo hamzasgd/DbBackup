@@ -30,6 +30,13 @@ const noOptionInjection = (label: string) =>
     .refine((v) => !v.startsWith('-'), `${label} cannot start with "-"`)
     .refine((v) => !/[\r\n\x00]/.test(v), `${label} contains invalid characters`);
 
+/**
+ * psql, pg_dump and pg_restore read a database name with "=" in it, or one that starts with
+ * postgresql:// or postgres://, as a connection string: its host and port then replace the
+ * connection's own, which are the ones that were checked.
+ */
+export const isPgConnectionString = (database: string): boolean => /=|^postgres(?:ql)?:\/\//i.test(database);
+
 export const connectionSchema = z.object({
   name: z.string().min(1, 'Name is required'),
   type: z.enum(['MYSQL', 'MARIADB', 'POSTGRESQL', 'MONGODB', 'REDIS']),
@@ -54,6 +61,9 @@ export const connectionSchema = z.object({
   compressTraffic: z.boolean().optional(),
   writeProtected: z.boolean().optional(),
   expectedBackupHours: z.number().int().positive().optional().nullable(),
+}).refine((c) => c.type !== 'POSTGRESQL' || !isPgConnectionString(c.database), {
+  path: ['database'],
+  message: 'Database must be the name of a database, not a connection string',
 });
 
 // Backup schemas

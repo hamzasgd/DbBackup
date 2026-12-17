@@ -1,6 +1,6 @@
 import { decrypt, decryptIfPresent } from '../crypto.service';
 import { ConnectionConfig } from './base.engine';
-import { vetDestination } from './destination-policy';
+import { assertKeyFileAllowed, vetDestination } from './destination-policy';
 
 /** The columns of a `connections` row needed to build an engine config (values as stored, i.e. encrypted). */
 export interface StoredConnection {
@@ -55,6 +55,12 @@ export async function toEngineConfig(conn: StoredConnection): Promise<Connection
   assertCliSafe('database', config.database);
   assertCliSafe('SSH host', config.sshHost);
   assertCliSafe('SSH username', config.sshUsername);
+  // libpq reads such a name as a connection string, whose host and port would replace the checked ones
+  if (config.type === 'POSTGRESQL' && /=|^postgres(?:ql)?:\/\//i.test(config.database)) {
+    throw new Error('Connection database is not allowed: it must be the name of a database, not a connection string');
+  }
+  // Rows can arrive by bundle import or predate the check at save time
+  await assertKeyFileAllowed(conn.userId, config.sshPrivateKeyPath);
   return vetDestination(config, conn.userId);
 }
 
