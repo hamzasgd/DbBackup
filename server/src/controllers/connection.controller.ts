@@ -11,7 +11,7 @@ import { deleteBackupArtifact } from '../services/storage.service';
 import { logger } from '../config/logger';
 import { getHeartbeatSummary } from '../services/heartbeat.service';
 import { toEngineConfig } from '../services/engines/connection-config';
-import { assertDestinationAllowed } from '../services/engines/destination-policy';
+import { assertDestinationAllowed, assertKeyFileAllowed } from '../services/engines/destination-policy';
 import { isTlsUnverified } from '../services/engines/tls';
 import { syncBackendUsers } from '../services/db-gateway/gateway.service';
 
@@ -101,6 +101,8 @@ export async function createConnection(req: AuthRequest, res: Response, next: Ne
       host, port: parseInt(port, 10), sshEnabled: !!sshEnabled, sshHost: rest.sshHost, sshPort: rest.sshPort ? parseInt(rest.sshPort, 10) : 22,
     });
 
+    await assertKeyFileAllowed(req.user!.userId, rest.sshPrivateKeyPath);
+
     const encrypted = encryptConnection({ host, username, password, database, ...rest });
 
     const conn = await prisma.connection.create({
@@ -167,6 +169,8 @@ export async function updateConnection(req: AuthRequest, res: Response, next: Ne
     const sshTargetChanged =
       (rest.sshHost !== undefined && (rest.sshHost || null) !== (decryptIfPresent(existing.sshHost) || null)) ||
       newSshPort !== (existing.sshPort ?? 22);
+
+    await assertKeyFileAllowed(req.user!.userId, rest.sshPrivateKeyPath);
 
     const updated = await prisma.connection.update({
       where: { id: req.params.id },

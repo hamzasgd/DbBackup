@@ -130,6 +130,57 @@ describe('a starred column', () => {
   });
 });
 
+describe('a starred column under another name', () => {
+  it('is refused wherever the name it is given is used', () => {
+    for (const sql of [
+      "SELECT id, email AS e FROM customers HAVING e LIKE 'a%'",
+      "SELECT id, email AS e FROM customers HAVING e = 'a@b.co'",
+      'SELECT id, email AS e FROM customers ORDER BY e',
+      'SELECT id, email e FROM customers ORDER BY LEFT(e, 1)',
+      'SELECT id, c.email AS e FROM customers c GROUP BY e',
+      'SELECT id, email AS `E` FROM customers ORDER BY e DESC',
+      'SELECT id, email e, ROW_NUMBER() OVER (ORDER BY e) FROM customers',
+    ]) expect(refused(sql), sql).toMatch(/starred for AI access/);
+  });
+
+  it('is refused when sorted by its number outside the brackets', () => {
+    expect(refused('(SELECT id, email FROM customers) ORDER BY 2 LIMIT 3')).toMatch(/starred for AI access/);
+    expect(refused('(SELECT id, total FROM orders) ORDER BY 2 LIMIT 3')).toBeNull();
+  });
+
+  it('is refused where the database would answer it as an expression', () => {
+    for (const sql of [
+      'SELECT email COLLATE utf8mb4_bin FROM customers',
+      'SELECT email COLLATE utf8mb4_bin AS email FROM customers',
+      'SELECT BINARY email FROM customers',
+      'SELECT id FROM (SELECT BINARY email FROM customers) t',
+      "SELECT id FROM customers WHERE email COLLATE utf8mb4_general_ci = 'a@b.co'",
+    ]) expect(refused(sql), sql).toMatch(/starred for AI access/);
+  });
+
+  it('leaves the name of another column alone', () => {
+    for (const sql of [
+      'SELECT id, total AS t FROM orders ORDER BY t',
+      'SELECT id, email AS e, total AS t FROM customers ORDER BY t',
+      // WHERE reads the table's column, never a name from the select list
+      'SELECT `email` AS id, id AS email FROM customers WHERE id = 1',
+      'SELECT c.email AS id, o.total FROM customers c JOIN orders o ON o.customer_id = c.id AND o.id = 4',
+      "SELECT name COLLATE utf8mb4_bin FROM customers WHERE name = 'a'",
+    ]) expect(refused(sql), sql).toBeNull();
+  });
+});
+
+describe('column statistics', () => {
+  it('are refused: a histogram holds values of the column', () => {
+    for (const sql of [
+      "SELECT HISTOGRAM FROM information_schema.COLUMN_STATISTICS WHERE TABLE_NAME = 'customers'",
+      'SELECT * FROM `information_schema`.`column_statistics`',
+      'SELECT id FROM orders WHERE id IN (SELECT 1 FROM information_schema.COLUMN_STATISTICS)',
+    ]) expect(refused(sql), sql).toMatch(/COLUMN_STATISTICS cannot be read/);
+    expect(refused("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_NAME = 'customers'")).toBeNull();
+  });
+});
+
 describe('a statement that cannot be checked', () => {
   it('is refused', () => {
     for (const sql of [

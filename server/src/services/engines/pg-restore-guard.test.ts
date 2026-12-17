@@ -173,4 +173,29 @@ describe('PgRestoreGuard', () => {
     g.write(new TrustedSql('SELECT 1;\n'));
     await expect(failed).rejects.toThrow(error as RegExp);
   });
+  // psql reads '...' by standard_conforming_strings, which a backup can turn off: 'a\'' is then one
+  // string, and the line after it a command. Without \restrict this check is all there is.
+  it('refuses a string that ends differently with standard_conforming_strings off', async () => {
+    await expect(guard("SELECT 'a\\'';\n\\! id\n--';\n", { key: null })).rejects.toThrow(/backslash right before a quote/);
+    await expect(guard("SELECT 'a\\\\\\'';\n\\! id\n--';\n", { key: null })).rejects.toThrow(/backslash right before a quote/);
+    await expect(guard("COMMENT ON TABLE public.t IS 'C:\\dir\\';\n")).rejects.toThrow(/backslash right before a quote/);
+  });
+
+  it('refuses to turn standard_conforming_strings off, and keeps the line pg_dump writes', async () => {
+    for (const sql of [
+      'SET standard_conforming_strings = off;\n',
+      "SET SESSION standard_conforming_strings TO 'off';\n",
+      'SET LOCAL standard_conforming_strings = on;\n',
+      'RESET standard_conforming_strings;\n',
+    ]) await expect(guard(sql), sql).rejects.toThrow(/how strings are read/);
+    const ok = "SET standard_conforming_strings = on;\nSET standard_conforming_strings TO 'on';\n";
+    expect((await guard(ok)).out).toBe(ok);
+  });
+
+  it('passes backslashes in a string that read the same either way', async () => {
+    const sql = "ALTER TABLE public.t ADD CONSTRAINT c CHECK ((a ~ '^\\d+\\.\\d+$'::text)) NOT VALID;\nSELECT 'a\\\\', E'it\\'s', 'x\\y';\n";
+    const { out } = await guard(sql);
+    expect(out).toContain("'^\\d+\\.\\d+$'");
+    expect(out).toContain("SELECT 'a\\\\', E'it\\'s', 'x\\y';");
+  });
 });

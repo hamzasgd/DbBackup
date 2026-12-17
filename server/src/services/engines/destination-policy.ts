@@ -126,6 +126,16 @@ export async function assertDestinationAllowed(userId: string, d: {
   else await checkAddress(d.host, d.port, 'host');
 }
 
+/**
+ * A connection may name an SSH key file on the DbBackup server instead of holding the key. That file is
+ * the operator's, so only the install owner may point a connection at one: anyone else pastes their key.
+ */
+export async function assertKeyFileAllowed(userId: string, sshPrivateKeyPath: string | null | undefined): Promise<void> {
+  if (!sshPrivateKeyPath) return;
+  if (await isInstallOwner(userId)) return;
+  throw new DestinationRefusedError('Only the install owner may use an SSH key file on the DbBackup server; paste the private key into the connection instead');
+}
+
 /** For tests: forget the cached app service addresses. */
 export function resetDestinationPolicyCache(): void {
   services = null;

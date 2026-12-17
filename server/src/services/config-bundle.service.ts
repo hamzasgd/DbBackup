@@ -9,7 +9,7 @@ import { notify } from './notification.service';
 import crypto from 'crypto';
 import { CronExpressionParser } from 'cron-parser';
 import { encrypt, decrypt, encryptIfPresent } from './crypto.service';
-import { assertDestinationAllowed, isInstallOwner } from './engines/destination-policy';
+import { assertDestinationAllowed, assertKeyFileAllowed, isInstallOwner } from './engines/destination-policy';
 
 // Bundles are decrypted JSON written by whoever made the file, so only these
 // scalar columns may be imported. Spreading the raw object let a bundle add
@@ -220,6 +220,7 @@ export async function importBundle(userId: string, data: Buffer, passphrase: str
       });
     }
   }
+  for (const conn of bundle.connections ?? []) await assertKeyFileAllowed(userId, optString(conn.sshPrivateKeyPath));
 
   // Import connections (create new, map old IDs to new)
   const idMap = new Map<string, string>();

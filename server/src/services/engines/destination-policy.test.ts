@@ -27,6 +27,7 @@ import { encrypt, encryptIfPresent } from '../crypto.service';
 import { toEngineConfig } from './connection-config';
 import { resetDestinationPolicyCache } from './destination-policy';
 import { createConnection } from '../../controllers/connection.controller';
+import { connectionSchema } from '../../middleware/validation.schemas';
 
 /** Integration (Postgres): where an account's connections may point. */
 // Each stored connection costs several key derivations (encrypt, then decrypt)
@@ -53,12 +54,13 @@ describe('connection destination policy', { timeout: 60_000 }, () => {
     resetDestinationPolicyCache();
   });
 
-  const stored = (userId: string, host: string, extra: { port?: number; type?: DatabaseType; sslEnabled?: boolean; sshHost?: string } = {}) =>
+  const stored = (userId: string, host: string, extra: { port?: number; type?: DatabaseType; sslEnabled?: boolean; sshHost?: string; database?: string; sshPrivateKeyPath?: string } = {}) =>
     prisma.connection.create({
       data: {
         userId, name: host, type: extra.type ?? DatabaseType.POSTGRESQL, host: encrypt(host), port: extra.port ?? 5432,
-        database: encrypt('shop'), username: encrypt('u'), password: encrypt('p'), sslEnabled: !!extra.sslEnabled,
+        database: encrypt(extra.database ?? 'shop'), username: encrypt('u'), password: encrypt('p'), sslEnabled: !!extra.sslEnabled,
         sshEnabled: !!extra.sshHost, sshHost: encryptIfPresent(extra.sshHost), sshPort: 22, sshUsername: encryptIfPresent(extra.sshHost && 'jump'),
+        sshPrivateKeyPath: extra.sshPrivateKeyPath ?? null,
       },
     });
   const config = async (userId: string, host: string, extra: Parameters<typeof stored>[2] = {}) => toEngineConfig(await stored(userId, host, extra));
@@ -87,6 +89,35 @@ describe('connection destination policy', { timeout: 60_000 }, () => {
     expect((await config(other, '192.0.2.50', { type: DatabaseType.REDIS, port: 6380 })).host).toBe('192.0.2.50'); // another port
     // The database host behind an SSH server is resolved there, not here
     expect((await config(other, 'localhost', { sshHost: 'db.example.test' })).host).toBe('localhost');
+  });
+
+  it('refuses a PostgreSQL database name that psql would read as a connection string', async () => {
+    // Its host and port would replace the ones checked above
+    for (const database of ['host=127.0.0.1 port=5432 dbname=dbbackup', 'postgresql://127.0.0.1:5432/dbbackup', 'postgres://localhost/x', 'dbname=x']) {
+      await expect(config(other, 'db.example.test', { database }), database).rejects.toThrow(/not a connection string/);
+      await expect(config(owner, 'db.example.test', { database }), database).rejects.toThrow(/not a connection string/);
+      expect(connectionSchema.safeParse({ name: 'n', type: 'POSTGRESQL', host: 'db.example.test', port: 5432, username: 'u', database }).success, database).toBe(false);
+    }
+    // Other engines have no such reading: Redis and MongoDB names may hold "="
+    expect((await config(other, 'db.example.test', { type: DatabaseType.MYSQL, port: 3306, database: 'a=b' })).database).toBe('a=b');
+    expect(connectionSchema.safeParse({ name: 'n', type: 'POSTGRESQL', host: 'db.example.test', port: 5432, username: 'u', database: 'shop' }).success).toBe(true);
+  });
+
+  it('lets only the install owner use an SSH key file on this server', async () => {
+    const key = { sshHost: 'db.example.test', sshPrivateKeyPath: '/root/.ssh/id_ed25519' };
+    expect((await config(owner, 'db.internal', key)).sshPrivateKeyPath).toBe('/root/.ssh/id_ed25519');
+    await expect(config(other, 'db.internal', key)).rejects.toMatchObject({ statusCode: 403, code: 'DESTINATION_REFUSED' });
+
+    const res = { json: vi.fn(), status: vi.fn() } as unknown as Response & { status: ReturnType<typeof vi.fn> };
+    res.status.mockReturnValue(res);
+    const next = vi.fn();
+    const req = { user: { userId: other, email: 'x', role: 'USER' }, ip: '127.0.0.1', headers: {}, params: {}, query: {},
+      body: { name: 'k', type: 'MYSQL', host: 'db.internal', port: '3306', username: 'u', password: 'p', database: 'shop',
+        sshEnabled: true, sshHost: 'db.example.test', sshUsername: 'jump', sshPrivateKeyPath: '/root/.ssh/id_ed25519' } } as unknown as AuthRequest;
+    await createConnection(req, res, next);
+    expect(next.mock.calls[0][0]).toMatchObject({ statusCode: 403, code: 'DESTINATION_REFUSED' });
+    // The one stored above, to read its config, is this account's too: count what the request would have saved
+    expect(await prisma.connection.count({ where: { userId: other, name: 'k' } })).toBe(0);
   });
 
   it('refuses to save such a connection', async () => {

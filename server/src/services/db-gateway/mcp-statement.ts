@@ -14,7 +14,12 @@ import { refusal, type ColumnRule, type MaskConfig } from './mcp-mask';
  *   `email IS [NOT] NULL` (looking a row up by the whole value).
  *
  * Anything else is refused: inside a function or any other expression, LIKE / REGEXP / < / > / BETWEEN, ORDER BY,
- * GROUP BY, HAVING, a join on it, a subquery, CTE or UNION that selects it, and a statement that writes it.
+ * GROUP BY, HAVING, a join on it, a subquery, CTE or UNION that selects it, and a statement that writes it. The
+ * name it is given in the select list (`email AS e`) is the column too: `HAVING e LIKE 'a%'` and `ORDER BY e` are
+ * refused like `HAVING email LIKE 'a%'`. So is `email COLLATE ...`, which the database answers as an expression,
+ * with no column named for the value to be starred by.
+ *
+ * information_schema.COLUMN_STATISTICS is refused whole: a histogram holds values of the column it is of.
  *
  * `SELECT *` of the statement itself is allowed (starred and hidden columns come back starred and hidden). In a
  * subquery, a CTE or a UNION, `*` over a table with a rule is refused: the outer statement could give its columns
@@ -72,6 +77,11 @@ const starredUse = (r: ColumnRule) => new Refused(
   + "Work with the row's id instead.",
 );
 
+const statistics = () => new Refused(
+  'information_schema.COLUMN_STATISTICS cannot be read by an access with columns that are starred or hidden for AI access: '
+  + 'a histogram holds values of the column it is of.',
+);
+
 const nestedStar = () => new Refused(
   'A table with columns that are starred or hidden for AI access cannot be read with * in a subquery, a CTE or a UNION: name the columns you need there.',
 );
@@ -91,6 +101,17 @@ interface Scan {
   byPosition: boolean;
   /** The select list of the statement itself */
   list: Node[];
+  /** Every item of every select list that is given a name */
+  named: Node[];
+  /** Columns the statement itself selects, and those in its WHERE and ON: the database reads no select-list name there */
+  unnamed: Set<Node>;
+}
+
+function columnsIn(node: unknown, into: Set<Node>): void {
+  if (Array.isArray(node)) { for (const n of node) columnsIn(n, into); return; }
+  if (!isNode(node)) return;
+  if (isColumn(node)) into.add(node);
+  for (const v of Object.values(node)) if (v && typeof v === 'object') columnsIn(v, into);
 }
 
 /** Comparisons a starred column may stand in: `col = value`, `col IN (values)`, `col IS [NOT] NULL`, joined by AND, OR, NOT */
@@ -105,7 +126,7 @@ function markComparisons(expr: unknown, scan: Scan): void {
     return;
   }
   const left = columnOf(expr.left);
-  if (!left || isStar(left)) return;
+  if (!left || isStar(left) || left.collate) return;
   const right = expr.right;
   if (((op === '=' || op === 'in') && isLiteral(right)) || ((op === 'is' || op === 'is not') && isNode(right) && right.type === 'null')) {
     scan.allowed.add(left);
@@ -121,10 +142,14 @@ function select(sel: Node, own: boolean, scan: Scan, rules: ColumnRule[]): void 
   const from = Array.isArray(sel.from) ? sel.from.filter(isNode) : [];
   const list = Array.isArray(sel.columns) ? sel.columns.filter(isNode) : [];
   for (const item of list) {
+    if (typeof item.as === 'string') scan.named.push(item);
     const e = columnOf(item.expr);
     if (!e) continue;
+    // An item of the list that is a column is the table's, whatever another item is named
+    if (top) scan.unnamed.add(e);
     if (!isStar(e)) {
-      if (top) scan.allowed.add(e);
+      // With COLLATE it is an expression to the database: the answer names no column for it
+      if (top && !e.collate) scan.allowed.add(e);
       continue;
     }
     if (top) continue;
@@ -139,8 +164,12 @@ function select(sel: Node, own: boolean, scan: Scan, rules: ColumnRule[]): void 
   for (const f of from) markComparisons(f.on, scan);
   if (top) {
     scan.list = list;
+    columnsIn(sel.where, scan.unnamed);
+    for (const f of from) columnsIn(f.on, scan.unnamed);
     const by = [
       ...(Array.isArray(sel.orderby) ? sel.orderby : []),
+      // (SELECT ...) ORDER BY 2
+      ...(Array.isArray(sel._orderby) ? sel._orderby : []),
       ...(isNode(sel.groupby) && Array.isArray(sel.groupby.columns) ? sel.groupby.columns : Array.isArray(sel.groupby) ? sel.groupby : []),
     ];
     scan.byPosition = by.some((b) => isNode(b) && (b.type === 'number' || (isNode(b.expr) && b.expr.type === 'number')));
@@ -207,11 +236,27 @@ function check(sql: string, config: MaskConfig): void {
   if (!CHECKED.has(String(stmt.type))) throw cannotCheck(`is a kind (${String(stmt.type).toUpperCase()}) that cannot be checked`);
 
   const scan: Scan = {
-    columns: [], allowed: new Set(), aliases: [], strings: [], sources: new Map(), tables: new Set(), byPosition: false, list: [],
+    columns: [], allowed: new Set(), aliases: [], strings: [], sources: new Map(), tables: new Set(), byPosition: false, list: [], named: [], unnamed: new Set(),
   };
   walk(stmt, true, scan, config.rules);
+  if (scan.tables.has('column_statistics')) throw statistics();
 
   const starred = config.rules.filter((r) => r.mode === 'MASK');
+  // The name a starred column is given in the select list is the column, wherever else it is used
+  const given = new Map<string, ColumnRule>();
+  for (const item of scan.named) {
+    const e = columnOf(item.expr);
+    const rule = e && !isStar(e) ? starred.find((r) => isRuled(e, r, scan)) : undefined;
+    if (rule) given.set(lower(item.as), rule);
+    // `SELECT BINARY email` is read as a column BINARY named email, and is the starred column as an expression
+    const under = e && lower(nameOf(e.column)) === 'binary' ? starred.find((r) => lower(r.column) === lower(item.as)) : undefined;
+    if (under) throw starredUse(under);
+  }
+  for (const col of scan.columns) {
+    if (scan.unnamed.has(col)) continue;
+    const rule = given.get(lower(nameOf(col.column)));
+    if (rule && lower(nameOf(col.column)) !== lower(rule.column)) throw starredUse(rule);
+  }
   for (const col of scan.columns) {
     if (scan.allowed.has(col)) continue;
     const rule = starred.find((r) => isRuled(col, r, scan));
