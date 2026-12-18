@@ -14,6 +14,7 @@ import { MCP_KEY_TRIGGER } from './retention.service';
 import { verifyBackup } from './verification.service';
 import path from 'path';
 import { toEngineConfig, type StoredConnection } from './engines/connection-config';
+import { catalogSummaries, catalogTool, type McpScope, type McpToolInfo } from './mcp-tool-catalog';
 
 /**
  * MCP (Model Context Protocol) tool registry.
@@ -23,7 +24,7 @@ import { toEngineConfig, type StoredConnection } from './engines/connection-conf
  * the key name, tool, outcome and caller IP.
  */
 
-export type McpScope = 'read' | 'write' | 'admin';
+export type { McpScope };
 
 export interface McpToolContext {
   userId: string;
@@ -45,11 +46,8 @@ export function backupTriggeredBy(ctx: McpToolContext): string | null {
   return ctx.scopes.includes('admin') || ctx.ownerApproved ? null : MCP_KEY_TRIGGER;
 }
 
-export interface McpToolDef {
-  name: string;
-  description: string;
-  scope: McpScope;
-  inputSchema: Record<string, unknown>;
+/** A tool as the catalog describes it (mcp-tool-catalog.ts), with the code that runs it */
+export interface McpToolDef extends McpToolInfo {
   handler: (args: Record<string, unknown>, ctx: McpToolContext) => Promise<string>;
 }
 
@@ -86,10 +84,7 @@ async function ownedConnection(ctx: McpToolContext, connectionId: unknown) {
 
 export const MCP_TOOLS: McpToolDef[] = [
   {
-    name: 'list_connections',
-    description: 'List database connections with type, database, SSH-tunnel and heartbeat status.',
-    scope: 'read',
-    inputSchema: { type: 'object', properties: {} },
+    ...catalogTool('list_connections'),
     async handler(_args, ctx) {
       const conns = await prisma.connection.findMany({
         where: { userId: ctx.userId },
@@ -110,14 +105,7 @@ export const MCP_TOOLS: McpToolDef[] = [
     },
   },
   {
-    name: 'connection_test',
-    description: 'Test connectivity for one connection (runs SELECT VERSION()).',
-    scope: 'read',
-    inputSchema: {
-      type: 'object',
-      properties: { connectionId: { type: 'string' } },
-      required: ['connectionId'],
-    },
+    ...catalogTool('connection_test'),
     async handler(args, ctx) {
       const conn = await ownedConnection(ctx, args.connectionId);
       const engine = engineFactory(await buildEngineConfig(conn));
@@ -126,13 +114,7 @@ export const MCP_TOOLS: McpToolDef[] = [
     },
   },
   {
-    name: 'list_backups',
-    description: 'List recent backups (status, size, storage, verification).',
-    scope: 'read',
-    inputSchema: {
-      type: 'object',
-      properties: { limit: { type: 'number', default: 10, maximum: 50 } },
-    },
+    ...catalogTool('list_backups'),
     async handler(args, ctx) {
       const limit = Math.min(50, Math.max(1, Number(args.limit) || 10));
       const backups = await prisma.backup.findMany({
@@ -156,14 +138,7 @@ export const MCP_TOOLS: McpToolDef[] = [
     },
   },
   {
-    name: 'get_backup',
-    description: 'Get one backup by id (status, progress, error).',
-    scope: 'read',
-    inputSchema: {
-      type: 'object',
-      properties: { backupId: { type: 'string' } },
-      required: ['backupId'],
-    },
+    ...catalogTool('get_backup'),
     async handler(args, ctx) {
       const b = await prisma.backup.findFirst({
         where: { id: String(args.backupId), userId: ctx.userId },
@@ -178,17 +153,7 @@ export const MCP_TOOLS: McpToolDef[] = [
     },
   },
   {
-    name: 'trigger_backup',
-    description: 'Trigger a new backup for a connection. Returns the backupId — poll get_backup for progress.',
-    scope: 'write',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        connectionId: { type: 'string' },
-        format: { type: 'string', enum: ['COMPRESSED_SQL', 'PLAIN_SQL', 'CUSTOM', 'DIRECTORY', 'TAR'] },
-      },
-      required: ['connectionId'],
-    },
+    ...catalogTool('trigger_backup'),
     async handler(args, ctx) {
       const conn = await ownedConnection(ctx, args.connectionId);
       const defaultFormat = conn.type === 'POSTGRESQL' ? 'CUSTOM' : 'COMPRESSED_SQL';
@@ -220,14 +185,7 @@ export const MCP_TOOLS: McpToolDef[] = [
     },
   },
   {
-    name: 'heartbeat_status',
-    description: 'Heartbeat health for one connection: current status, 24h uptime %, average latency, recent checks.',
-    scope: 'read',
-    inputSchema: {
-      type: 'object',
-      properties: { connectionId: { type: 'string' } },
-      required: ['connectionId'],
-    },
+    ...catalogTool('heartbeat_status'),
     async handler(args, ctx) {
       const conn = await ownedConnection(ctx, args.connectionId);
       const summary = await getHeartbeatSummary(conn.id);
@@ -240,17 +198,7 @@ export const MCP_TOOLS: McpToolDef[] = [
     },
   },
   {
-    name: 'monitor_status',
-    description: 'Database monitors (connections in use, long-running queries, lock waits, deadlocks, slow queries, response time, '
-      + 'reads from disk, replication lag, database growth, open files, PostgreSQL idle transactions, transaction ID age and '
-      + 'dead rows, Redis memory, MongoDB cache, database accesses at their limit, failed gateway logins, refused statements, '
-      + 'AI (MCP) activity, accesses about to expire, backup size change and duration): '
-      + 'each one\'s level (OK, WARNING, CRITICAL, UNKNOWN), value and thresholds. With connectionId, that connection only.',
-    scope: 'read',
-    inputSchema: {
-      type: 'object',
-      properties: { connectionId: { type: 'string' } },
-    },
+    ...catalogTool('monitor_status'),
     async handler(args, ctx) {
       const connectionId = args.connectionId ? (await ownedConnection(ctx, args.connectionId)).id : undefined;
       const rows = await prisma.monitor.findMany({
@@ -270,22 +218,13 @@ export const MCP_TOOLS: McpToolDef[] = [
     },
   },
   {
-    name: 'storage_usage',
-    description: 'Storage usage for local disk, Google Drive and S3 budget, with the alert threshold.',
-    scope: 'read',
-    inputSchema: { type: 'object', properties: {} },
+    ...catalogTool('storage_usage'),
     async handler(_args, ctx) {
       return short(await getStorageUsage(ctx.userId));
     },
   },
   {
-    name: 'activity_log',
-    description: 'Recent audit events (logins, backups, changes) for this account.',
-    scope: 'read',
-    inputSchema: {
-      type: 'object',
-      properties: { limit: { type: 'number', default: 20, maximum: 100 } },
-    },
+    ...catalogTool('activity_log'),
     async handler(args, ctx) {
       const limit = Math.min(100, Math.max(1, Number(args.limit) || 20));
       const logs = await prisma.auditLog.findMany({
@@ -297,14 +236,7 @@ export const MCP_TOOLS: McpToolDef[] = [
     },
   },
   {
-    name: 'verify_backup',
-    description: 'Re-verify a completed backup (downloads from S3/Drive if the local copy is gone).',
-    scope: 'write',
-    inputSchema: {
-      type: 'object',
-      properties: { backupId: { type: 'string' } },
-      required: ['backupId'],
-    },
+    ...catalogTool('verify_backup'),
     async handler(args, ctx) {
       const b = await prisma.backup.findFirst({ where: { id: String(args.backupId), userId: ctx.userId } });
       if (!b) throw new Error(`Backup not found: ${args.backupId}`);
@@ -325,14 +257,7 @@ export const MCP_TOOLS: McpToolDef[] = [
     },
   },
   {
-    name: 'delete_backup',
-    description: 'PERMANENTLY delete a backup (files on local/S3/Drive + record). Admin scope required.',
-    scope: 'admin',
-    inputSchema: {
-      type: 'object',
-      properties: { backupId: { type: 'string' } },
-      required: ['backupId'],
-    },
+    ...catalogTool('delete_backup'),
     async handler(args, ctx) {
       const b = await prisma.backup.findFirst({ where: { id: String(args.backupId), userId: ctx.userId } });
       if (!b) throw new Error(`Backup not found: ${args.backupId}`);
@@ -344,9 +269,7 @@ export const MCP_TOOLS: McpToolDef[] = [
 ];
 
 export function toolSummaries(scopes: McpScope[]) {
-  return MCP_TOOLS
-    .filter((t) => scopes.includes(t.scope))
-    .map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema }));
+  return catalogSummaries(scopes);
 }
 
 export async function dispatchTool(name: string, rawArgs: Record<string, unknown>, ctx: McpToolContext): Promise<{ text: string; isError: boolean; approvalId?: string; pendingApproval?: boolean }> {

@@ -15,6 +15,7 @@ import { authenticate } from '../middleware/auth.middleware';
 import { AuthRequest } from '../middleware/auth.middleware';
 import { AppError } from '../middleware/errorHandler';
 import { generateMcpKey, approveMcpAction, denyMcpAction } from '../services/mcp.service';
+import { MCP_INSTRUCTIONS, MCP_PROTOCOL_VERSION, MCP_SERVER_INFO } from '../services/mcp-tool-catalog';
 
 /**
  * MCP (Model Context Protocol) over Streamable HTTP — a minimal JSON-RPC 2.0
@@ -24,7 +25,7 @@ import { generateMcpKey, approveMcpAction, denyMcpAction } from '../services/mcp
  * Key management lives under /api/mcp/keys (normal JWT session auth).
  */
 
-export const PROTOCOL_VERSION = '2025-06-18';
+export const PROTOCOL_VERSION = MCP_PROTOCOL_VERSION;
 
 export const mcpLimiter = rateLimit({
   windowMs: 60 * 1000,
@@ -115,8 +116,8 @@ mcpRouter.post('/', mcpLimiter, async (req, res: Response, next) => {
           responses.push(rpcResult(msg.id, {
             protocolVersion: PROTOCOL_VERSION,
             capabilities: { tools: {} },
-            serverInfo: { name: 'dbbackup', version: '1.0.0' },
-            instructions: 'DbBackup — database backup management. Scoped API key; destructive tools need the admin scope. Every call is audited.',
+            serverInfo: MCP_SERVER_INFO,
+            instructions: MCP_INSTRUCTIONS,
           }));
           break;
 
