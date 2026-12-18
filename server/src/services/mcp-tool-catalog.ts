@@ -19,7 +19,7 @@ export interface McpToolInfo {
 /** The protocol revision the server answers with */
 export const MCP_PROTOCOL_VERSION = '2025-06-18';
 
-export const MCP_SERVER_INFO = { name: 'dbbackup', version: '1.0.0' };
+export const MCP_SERVER_INFO = { name: 'dbbackup', version: '1.1.0' };
 
 export const MCP_INSTRUCTIONS =
   'DbBackup — database backup management. Scoped API key; destructive tools need the admin scope. Every call is audited.';

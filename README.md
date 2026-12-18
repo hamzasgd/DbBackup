@@ -286,7 +286,7 @@ docker compose up -d --build
 Open <http://localhost:3001> and register your first account.
 
 - The image is `ghcr.io/hamzasgd/dbbackup`, for `amd64` and `arm64`. `latest` is the newest release;
-  set `DBBACKUP_VERSION=1.0.0` in `.env` to stay on one version.
+  set `DBBACKUP_VERSION=1.1.0` in `.env` to stay on one version.
 - **Keep `.env` safe and backed up off this server.** `ENCRYPTION_KEY` protects every stored
   database password, SSH key and storage credential: without it they cannot be read again.
 - Behind a reverse proxy or on another address, set `CLIENT_URL` (and `TRUST_PROXY`) in `.env`.
