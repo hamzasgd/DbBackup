@@ -13,7 +13,7 @@ services:
   dbbackup:
     # The published image. `docker compose pull && docker compose up -d --no-build` runs it;
     # `docker compose up -d --build` builds from this checkout instead. Pin a version with
-    # DBBACKUP_VERSION=1.0.0 in .env.
+    # DBBACKUP_VERSION=1.1.0 in .env.
     image: ghcr.io/hamzasgd/dbbackup:${DBBACKUP_VERSION:-latest}
     build: .
     container_name: dbbackup

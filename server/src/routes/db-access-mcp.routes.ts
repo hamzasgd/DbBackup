@@ -64,7 +64,7 @@ dbAccessMcpRouter.post('/', mcpLimiter, async (req, res: Response) => {
         res.json(rpcResult(msg.id, {
           protocolVersion: PROTOCOL_VERSION,
           capabilities: { tools: {} },
-          serverInfo: { name: 'dbbackup-db', version: '1.0.0' },
+          serverInfo: { name: 'dbbackup-db', version: '1.1.0' },
           instructions:
             `SQL access to the MySQL/MariaDB database "${access.database}" through DbBackup, as the access "${access.name}". `
             + `Only what this access is allowed to see and do works; everything run is logged. `
