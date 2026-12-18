@@ -16,6 +16,7 @@
   <img src="https://img.shields.io/badge/Passkeys-WebAuthn-3178C6" />
   <img src="https://img.shields.io/badge/Encryption-AES--256--GCM-2DD4BF" />
   <a href="https://hub.xerj.org/contributors/hamzasgd"><img src="https://hub.xerj.org/contributors/hamzasgd/badge.svg" alt="XERJ Corpus Hub contributor" /></a>
+  <a href="https://glama.ai/mcp/servers/hamzasgd/DbBackup"><img src="https://glama.ai/mcp/servers/hamzasgd/DbBackup/badges/score.svg" alt="hamzasgd/DbBackup MCP server" /></a>
 </p>
 
 <p align="center">
@@ -45,6 +46,7 @@
 - **AI access to a database** (MySQL/MariaDB) — Turn on AI access for a single [database access](#database-access-gateway) and an agent can query that database at `/mcp/db` with three tools: `list_tables`, `describe_table` and `run_query`. It runs as that access's own database user, so the rights, end date, connection limit and query log you set for the access apply to the AI as well. Answers are capped (500 rows by default, 30 s per query, one statement at a time)
 - **Hide or star sensitive columns for AI** — Per column, an AI session gets the value **starred** (`ham***@c***.com`, still usable in a filter) or the column is **hidden** (a statement that names it is refused before it reaches the database). Optionally, anything in an answer that looks like an e-mail address or a token is starred too
 - **Backups started by a key without the admin scope** count toward "keep last N" only among themselves: such a key cannot push your own backups out of the window. Calls you approve, and admin keys, rotate with your backups as before
+- **Listed where agents look for servers**: in the official [MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.hamzasgd/dbbackup) as `io.github.hamzasgd/dbbackup`, and on [Glama](https://glama.ai/mcp/servers/hamzasgd/DbBackup), where you can browse the server's tools and its quality score
 - **Every call audited** (key, tool, outcome, duration, IP) with live usage tracking; ready-made per-agent config snippets with copy buttons in Settings → AI/MCP
 - Rate-limited endpoint (120 req/min)
 
