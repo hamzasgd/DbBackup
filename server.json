@@ -1,0 +1,42 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.hamzasgd/dbbackup",
+  "title": "DbBackup",
+  "description": "Self-hosted database backups and monitors: list, trigger and verify backups, read status.",
+  "websiteUrl": "https://github.com/hamzasgd/DbBackup#readme",
+  "repository": {
+    "url": "https://github.com/hamzasgd/DbBackup",
+    "source": "github"
+  },
+  "version": "1.0.0",
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://{dbbackup_host}/mcp",
+      "variables": {
+        "dbbackup_host": {
+          "description": "Host name of your own DbBackup install (each one is self-hosted, so the endpoint is yours)",
+          "placeholder": "backups.example.com",
+          "isRequired": true
+        }
+      },
+      "headers": [
+        {
+          "name": "Authorization",
+          "description": "An MCP API key from Settings, AI/MCP in your DbBackup; the agent gets that key's scope (read, write or admin)",
+          "value": "Bearer {api_key}",
+          "isRequired": true,
+          "isSecret": true,
+          "variables": {
+            "api_key": {
+              "description": "DbBackup MCP API key",
+              "placeholder": "dbbk_mcp_...",
+              "isRequired": true,
+              "isSecret": true
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
