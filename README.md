@@ -47,8 +47,50 @@
 - **Hide or star sensitive columns for AI** — Per column, an AI session gets the value **starred** (`ham***@c***.com`, still usable in a filter) or the column is **hidden** (a statement that names it is refused before it reaches the database). Optionally, anything in an answer that looks like an e-mail address or a token is starred too
 - **Backups started by a key without the admin scope** count toward "keep last N" only among themselves: such a key cannot push your own backups out of the window. Calls you approve, and admin keys, rotate with your backups as before
 - **Listed where agents look for servers**: in the official [MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.hamzasgd/dbbackup) as `io.github.hamzasgd/dbbackup`, and on [Glama](https://glama.ai/mcp/servers/hamzasgd/DbBackup), where you can browse the server's tools and its quality score
+- **For clients that only speak stdio**, a small bridge program does the same over stdin and stdout: see [MCP over stdio](#mcp-over-stdio)
 - **Every call audited** (key, tool, outcome, duration, IP) with live usage tracking; ready-made per-agent config snippets with copy buttons in Settings → AI/MCP
 - Rate-limited endpoint (120 req/min)
+
+#### MCP over stdio
+
+Most clients connect to `/mcp` by URL. For a client that can only start a program and talk to it over
+stdin and stdout, DbBackup ships a bridge: it answers the handshake itself and sends every tool call to
+your running DbBackup with your API key. The key's scope, the approvals and the audit log apply exactly
+as they do over HTTP, and the bridge reads no database.
+
+It takes two settings:
+
+| Variable | Value |
+|---|---|
+| `DBBACKUP_MCP_URL` | The MCP endpoint of your DbBackup, such as `https://backups.example.com/mcp` |
+| `DBBACKUP_MCP_KEY` | An MCP API key from **Settings → AI/MCP** |
+
+With the Docker image (version 1.1.0 and later):
+
+```json
+{
+  "mcpServers": {
+    "dbbackup": {
+      "command": "docker",
+      "args": ["run", "-i", "--rm", "-e", "DBBACKUP_MCP_URL", "-e", "DBBACKUP_MCP_KEY",
+               "ghcr.io/hamzasgd/dbbackup", "node", "server/dist/mcp-stdio.js"],
+      "env": {
+        "DBBACKUP_MCP_URL": "https://backups.example.com/mcp",
+        "DBBACKUP_MCP_KEY": "dbbk_mcp_..."
+      }
+    }
+  }
+}
+```
+
+or from a built checkout, with `"command": "node"` and `"args": ["/path/to/DbBackup/server/dist/mcp-stdio.js"]`.
+
+- From inside the container, a DbBackup on the same machine is `http://host.docker.internal:3001/mcp`, not `localhost`.
+- Over plain `http://` to anything but this machine, the key crosses the network unencrypted. The bridge says so
+  when it starts. It never follows a redirect, so the key is not sent anywhere but the URL you set.
+- The tool list comes from your DbBackup, so it shows what your key may call. Without the two settings, or when
+  your DbBackup cannot be reached, the bridge still lists the tools it knows, so a client or a directory can show
+  what the server offers; a tool call then says that it reached no DbBackup.
 
 ### Core
 

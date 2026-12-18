@@ -6,7 +6,8 @@ import { prisma } from '../config/database';
 
 vi.mock('../queue/backup.queue', () => ({ addBackupJob: vi.fn(async () => undefined) }));
 
-import { hashMcpKey } from '../services/mcp.service';
+import { hashMcpKey, MCP_TOOLS } from '../services/mcp.service';
+import { MCP_TOOL_CATALOG } from '../services/mcp-tool-catalog';
 import { mcpRouter } from './mcp.routes';
 
 /** Integration (Postgres): the /mcp JSON-RPC endpoint. */
@@ -51,5 +52,22 @@ describe('/mcp', () => {
     expect(r.json.result.pendingApproval).toBe(true);
     expect(await prisma.mcpApproval.count({ where: { userId } })).toBe(1);
     expect((await post({ jsonrpc: '2.0', id: 2 })).json.error.code).toBe(-32600);
+  });
+
+  it('lists the tools the key may call, as the catalog describes them', async () => {
+    const r = await post({ jsonrpc: '2.0', id: 1, method: 'tools/list' });
+    const tools = (r.json.result as unknown as { tools: { name: string; description: string; inputSchema: unknown }[] }).tools;
+    // The key has read and write, not admin
+    const allowed = MCP_TOOL_CATALOG.filter((t) => t.scope !== 'admin');
+    expect(tools).toEqual(allowed.map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema })));
+    expect(tools.map((t) => t.name)).not.toContain('delete_backup');
+  });
+
+  it('has code behind every tool in the catalog, and no tool outside it', () => {
+    expect(MCP_TOOLS.map((t) => t.name)).toEqual(MCP_TOOL_CATALOG.map((t) => t.name));
+    for (const tool of MCP_TOOLS) {
+      expect(typeof tool.handler).toBe('function');
+      expect(tool).toMatchObject(MCP_TOOL_CATALOG.find((t) => t.name === tool.name)!);
+    }
   });
 });

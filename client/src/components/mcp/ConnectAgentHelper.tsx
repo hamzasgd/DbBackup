@@ -41,7 +41,7 @@ const MCP_AGENTS: { id: string; label: string; file: string; wrap: (url: string,
   },
   {
     id: 'zcode', label: 'ZCode',
-    file: '~/.zcode/cli/config.json (mcp.servers) — if url-type is unsupported on your build, use the mcp-remote stdio variant in the README',
+    file: '~/.zcode/cli/config.json (mcp.servers) — if url-type is unsupported on your build, use the stdio bridge (README: MCP over stdio)',
     wrap: (url, key, name) => JSON.stringify({ mcp: { servers: { [name]: { url, headers: { Authorization: `Bearer ${key}` }, enabled: true } } } }, null, 2),
   },
   {
