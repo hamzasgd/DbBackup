@@ -1,4 +1,5 @@
 import { Response, NextFunction } from 'express';
+import bcrypt from 'bcryptjs';
 import { prisma } from '../config/database';
 import { AuthRequest } from '../middleware/auth.middleware';
 import { AppError } from '../middleware/errorHandler';
@@ -355,5 +356,65 @@ export async function setUserRetentionLimit(req: AuthRequest, res: Response, nex
     });
 
     res.json({ success: true, data: { id: updated.id, maxRetentionDays: updated.maxRetentionDays } });
+  } catch (err) { next(err); }
+}
+
+/** Public registration stays closed after the first account: this is how further accounts are made. */
+export async function createUser(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const { name, email, password } = req.body as { name: string; email: string; password: string };
+
+    const existing = await prisma.user.findFirst({
+      where: { email: { equals: email, mode: 'insensitive' } },
+      select: { id: true },
+    });
+    if (existing) throw new AppError('Email already in use', 409);
+
+    const passwordHash = await bcrypt.hash(password, 12);
+    const user = await prisma.user.create({
+      data: { name, email, passwordHash },
+      select: { id: true, email: true, name: true, role: true },
+    });
+
+    await logAuditReq(req, req.user!.userId, 'ADMIN_CREATE_USER', 'user', {
+      targetUserId: user.id, targetEmail: user.email,
+    });
+
+    res.status(201).json({ success: true, data: user });
+  } catch (err) { next(err); }
+}
+
+export async function resetUserPassword(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const targetId = req.params.id;
+    const { newPassword } = req.body as { newPassword: string };
+    if (!targetId) throw new AppError('User id is required', 400);
+    if (targetId === req.user!.userId) {
+      throw new AppError('Change your own password from Settings', 400);
+    }
+
+    const target = await prisma.user.findUnique({
+      where: { id: targetId },
+      select: { id: true, email: true, role: true },
+    });
+    if (!target) throw new AppError('User not found', 404);
+    if (target.role === 'ADMIN') throw new AppError("Another admin's password cannot be reset here", 403);
+
+    const passwordHash = await bcrypt.hash(newPassword, 12);
+    // Same as a password change: every existing session ends. The login cool-down is
+    // cleared and password sign-in re-enabled, or the new password could not be used.
+    await prisma.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id: targetId },
+        data: { passwordHash, loginLockedUntil: null, passwordLoginDisabled: false, tokenVersion: { increment: 1 } },
+      });
+      await tx.refreshToken.deleteMany({ where: { userId: targetId } });
+    });
+
+    await logAuditReq(req, req.user!.userId, 'ADMIN_RESET_PASSWORD', 'user', {
+      targetUserId: targetId, targetEmail: target.email,
+    });
+
+    res.json({ success: true, data: { id: target.id } });
   } catch (err) { next(err); }
 }

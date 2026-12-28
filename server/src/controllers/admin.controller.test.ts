@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { Response, NextFunction } from 'express';
 import { AuthRequest, requireAdmin } from '../middleware/auth.middleware';
-import { getPlatformStats, listUsers, getUserDetail, setUserStatus } from './admin.controller';
+import { getPlatformStats, listUsers, getUserDetail, setUserStatus, createUser, resetUserPassword } from './admin.controller';
 import { prisma } from '../config/database';
 import { DatabaseType } from '@prisma/client';
 import { refreshToken } from './auth.controller';
@@ -64,6 +64,39 @@ describe('AdminController', () => {
       const next = vi.fn() as NextFunction;
       await requireAdmin(req, res, next);
       expect(next).toHaveBeenCalledWith();
+    });
+  });
+
+  describe('createUser / resetUserPassword', () => {
+    const asAdmin = (extra: Record<string, unknown>) => mkReq({ userId: admin.id, email: admin.email, role: 'ADMIN' }, extra);
+    const mkRes201 = () => ({ status: vi.fn().mockReturnThis(), json: vi.fn() }) as unknown as Response;
+
+    it('creates a USER with a hashed password, and refuses the same email again', async () => {
+      const email = `new-${Date.now()}@example.com`;
+      const next = vi.fn() as NextFunction;
+      await createUser(asAdmin({ body: { name: 'New', email, password: 'example-pass-1' } }), mkRes201(), next);
+      expect(next).not.toHaveBeenCalled();
+      const created = await prisma.user.findUnique({ where: { email } });
+      expect(created?.role).toBe('USER');
+      expect(created?.passwordHash).not.toBe('example-pass-1');
+
+      await createUser(asAdmin({ body: { name: 'Again', email: email.toUpperCase(), password: 'example-pass-1' } }), mkRes201(), next);
+      expect((next as ReturnType<typeof vi.fn>).mock.calls[0][0]).toMatchObject({ statusCode: 409 });
+    });
+
+    it('sets the new password and ends existing sessions', async () => {
+      const next = vi.fn() as NextFunction;
+      await resetUserPassword(asAdmin({ params: { id: target.id }, body: { newPassword: 'example-pass-2' } }), mkRes(), next);
+      expect(next).not.toHaveBeenCalled();
+      const after = await prisma.user.findUnique({ where: { id: target.id } });
+      expect(after?.passwordHash).not.toBe('hashed');
+      expect(after?.tokenVersion).toBe(1);
+    });
+
+    it('refuses the admin\'s own account', async () => {
+      const next = vi.fn() as NextFunction;
+      await resetUserPassword(asAdmin({ params: { id: admin.id }, body: { newPassword: 'example-pass-2' } }), mkRes(), next);
+      expect((next as ReturnType<typeof vi.fn>).mock.calls[0][0]).toMatchObject({ statusCode: 400 });
     });
   });
 

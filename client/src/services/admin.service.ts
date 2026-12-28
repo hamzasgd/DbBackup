@@ -95,6 +95,10 @@ export const adminApi = {
     api.get<{ success: boolean; data: { users: AdminUser[]; total: number; page: number; limit: number } }>('/admin/users', { params }),
   getUser: (id: string) =>
     api.get<{ success: boolean; data: AdminUserDetail }>(`/admin/users/${id}`),
+  createUser: (body: { name: string; email: string; password: string }) =>
+    api.post<{ success: boolean; data: { id: string; email: string } }>('/admin/users', body),
+  resetUserPassword: (id: string, newPassword: string) =>
+    api.patch<{ success: boolean; data: { id: string } }>(`/admin/users/${id}/password`, { newPassword }),
   setUserStatus: (id: string, isActive: boolean) =>
     api.patch<{ success: boolean; data: { id: string; isActive: boolean; unchanged?: boolean } }>(`/admin/users/${id}/status`, { isActive }),
   setUserQuota: (id: string, storageQuotaGb: number | null) =>
