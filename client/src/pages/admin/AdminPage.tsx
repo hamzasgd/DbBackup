@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   ShieldCheck, Users, Database, HardDrive, ChevronLeft, ChevronRight,
-  RefreshCw, AlertTriangle, Eye, Ban, CheckCircle2, HardDriveDownload,
+  RefreshCw, AlertTriangle, Eye, Ban, CheckCircle2, HardDriveDownload, UserPlus,
 } from 'lucide-react'
 import { adminApi, type AdminUser } from '../../services/admin.service'
 import { Button } from '../../components/ui/Button'
@@ -17,6 +17,7 @@ import { StatCard } from '../../components/ui/StatCard'
 import { formatBytes, formatDate } from '../../lib/utils'
 import { toast } from '../../store/toast.store'
 import { useAuthStore } from '../../store/auth.store'
+import { AddUserModal } from '../../components/admin/UserModals'
 
 const PAGE_SIZE = 20
 
@@ -30,6 +31,7 @@ export default function AdminPage() {
   const navigate = useNavigate()
   const qc = useQueryClient()
   const me = useAuthStore((s) => s.user)
+  const [addingUser, setAddingUser] = useState(false)
   const [page, setPage] = useState(1)
   const [searchInput, setSearchInput] = useState('')
   const [search, setSearch] = useState('')
@@ -76,9 +78,14 @@ export default function AdminPage() {
           </h1>
           <p className="mt-1 text-sm text-gray-500">Users, platform totals and support views</p>
         </div>
-        <Button variant="outline" size="sm" onClick={() => stats.refetch()} disabled={stats.isFetching}>
-          <RefreshCw className={`h-4 w-4 ${stats.isFetching ? 'animate-spin' : ''}`} />
-        </Button>
+        <div className="flex gap-2">
+          <Button size="sm" onClick={() => setAddingUser(true)}>
+            <UserPlus className="h-4 w-4" />Add user
+          </Button>
+          <Button variant="outline" size="sm" onClick={() => stats.refetch()} disabled={stats.isFetching}>
+            <RefreshCw className={`h-4 w-4 ${stats.isFetching ? 'animate-spin' : ''}`} />
+          </Button>
+        </div>
       </div>
 
       {/* Platform stats */}
@@ -202,6 +209,8 @@ export default function AdminPage() {
           )}
         </CardContent>
       </Card>
+
+      {addingUser && <AddUserModal onClose={() => setAddingUser(false)} />}
 
       {/* Suspend confirmation */}
       <ConfirmDialog

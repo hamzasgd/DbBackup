@@ -17,11 +17,13 @@ import { StatCard } from '../../components/ui/StatCard'
 import { formatBytes, formatDate, statusBadgeColor } from '../../lib/utils'
 import { toast } from '../../store/toast.store'
 import { useAuthStore } from '../../store/auth.store'
+import { ResetPasswordModal } from '../../components/admin/UserModals'
 
 export default function AdminUserDetailPage() {
   const { id } = useParams<{ id: string }>()
   const me = useAuthStore((s) => s.user)
   const qc = useQueryClient()
+  const [resettingPassword, setResettingPassword] = useState(false)
   const [confirmSuspend, setConfirmSuspend] = useState(false)
 
   const detail = useQuery({
@@ -61,9 +63,14 @@ export default function AdminUserDetailPage() {
           </h1>
           <p className="text-gray-500 mt-0.5 truncate">{data?.user.email}</p>
         </div>
-        {data && !isSelf && (data.user.isActive
-          ? <Button variant="danger" size="sm" onClick={() => setConfirmSuspend(true)}><Ban className="h-4 w-4" />Suspend</Button>
-          : <Button variant="primary" size="sm" loading={statusMutation.isPending} onClick={() => statusMutation.mutate(true)}><CheckCircle2 className="h-4 w-4" />Reactivate</Button>)}
+        <div className="flex gap-2 shrink-0">
+          {data && !isSelf && data.user.role !== 'ADMIN' && (
+            <Button variant="outline" size="sm" onClick={() => setResettingPassword(true)}>Reset password</Button>
+          )}
+          {data && !isSelf && (data.user.isActive
+            ? <Button variant="danger" size="sm" onClick={() => setConfirmSuspend(true)}><Ban className="h-4 w-4" />Suspend</Button>
+            : <Button variant="primary" size="sm" loading={statusMutation.isPending} onClick={() => statusMutation.mutate(true)}><CheckCircle2 className="h-4 w-4" />Reactivate</Button>)}
+        </div>
       </div>
 
       {detail.isError ? (
@@ -251,6 +258,10 @@ export default function AdminUserDetailPage() {
             </Card>
           </div>
         </>
+      )}
+
+      {resettingPassword && data && (
+        <ResetPasswordModal userId={data.user.id} email={data.user.email} onClose={() => setResettingPassword(false)} />
       )}
 
       <ConfirmDialog

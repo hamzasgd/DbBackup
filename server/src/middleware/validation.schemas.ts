@@ -183,6 +183,16 @@ export const refreshTokenSchema = z.object({
 export const logoutSchema = z.object({
   refreshToken: z.string().optional(),
 });
+// Super admin: create an account, or set a new password on one
+export const adminCreateUserSchema = z.object({
+  name: z.string().trim().min(1, 'Name is required'),
+  email: z.string().trim().email('Invalid email format'),
+  password: z.string().min(8, 'Password must be at least 8 characters'),
+});
+export const adminResetPasswordSchema = z.object({
+  newPassword: z.string().min(8, 'New password must be at least 8 characters'),
+});
+
 // Super admin: suspend/reactivate a user (admin.routes.ts → setUserStatus)
 export const adminUserStatusSchema = z.object({
   isActive: z.boolean(),

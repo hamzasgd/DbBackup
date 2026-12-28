@@ -551,9 +551,10 @@ What the admin can and cannot see — deliberate guardrails:
 
 - ✅ User profiles, connection **metadata** (name/type/host/db), backup file names, sizes and statuses, MCP key names/prefixes/usage
 - ❌ Database passwords, SSH/TLS private keys, backup `filePath`/`storageKey`, MCP key hashes — masked or omitted at the API
-- ❌ No user deletion, no password resets, no role-granting UI (role changes only via migration/`ADMIN_EMAIL`)
+- ✅ Add a user (public registration stays closed) and reset a non-admin user's password, which signs them out everywhere. An admin who sets a password can sign in as that user, so both actions are audit-logged
+- ❌ No user deletion, no role-granting UI (role changes only via migration/`ADMIN_EMAIL`)
 
-Every admin action is audit-logged (`ADMIN_VIEW_USER`, `ADMIN_SUSPEND`, `ADMIN_REACTIVATE`, `ADMIN_ACCESS_DENIED`, `ADMIN_PROMOTED`).
+Every admin action is audit-logged (`ADMIN_VIEW_USER`, `ADMIN_CREATE_USER`, `ADMIN_RESET_PASSWORD`, `ADMIN_SUSPEND`, `ADMIN_REACTIVATE`, `ADMIN_ACCESS_DENIED`, `ADMIN_PROMOTED`).
 
 ### Database access gateway
 
